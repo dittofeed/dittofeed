@@ -588,15 +588,6 @@ export function useDeliveryBodyState({
     cursor: null,
   });
 
-  // Reset pagination when date range or sort changes
-  useEffect(() => {
-    setState((draft) => {
-      if (draft.cursor) {
-        draft.cursor = null;
-      }
-    });
-  }, [startDate, endDate, sortBy, sortDirection, setState]);
-
   const filtersHash = useMemo(
     () =>
       JSON.stringify({
@@ -686,6 +677,25 @@ export function useDeliveryBodyState({
     () => (countQueryParams ? JSON.stringify(countQueryParams) : "none"),
     [countQueryParams],
   );
+
+  // Reset pagination when the date range, sort or any filter changes. The
+  // cursor is an offset, so keeping it across filter changes can land on an
+  // empty page. countQueryParamsKey covers every query param except the
+  // cursor and limit.
+  useEffect(() => {
+    setState((draft) => {
+      if (draft.cursor) {
+        draft.cursor = null;
+      }
+    });
+  }, [
+    countQueryParamsKey,
+    startDate,
+    endDate,
+    sortBy,
+    sortDirection,
+    setState,
+  ]);
 
   const query = useQuery<SearchDeliveriesResponse | null>({
     queryKey: [
