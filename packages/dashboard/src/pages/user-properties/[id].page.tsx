@@ -889,7 +889,8 @@ function AnyOfUserPropertyDefinitionEditor({
                               newNode.type ===
                                 UserPropertyDefinitionType.Trait ||
                               newNode.type ===
-                                UserPropertyDefinitionType.Performed
+                                UserPropertyDefinitionType.Performed ||
+                              newNode.type === UserPropertyDefinitionType.File
                             )
                           ) {
                             return node;
