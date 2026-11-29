@@ -4,7 +4,7 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import { Type } from "@sinclair/typebox";
 import { canWorkspaceReceiveEvents } from "backend-lib/src/auth";
 import backendConfig from "backend-lib/src/config";
-import { generateDigest } from "backend-lib/src/crypto";
+import { generateDigest, timingSafeStringEqual } from "backend-lib/src/crypto";
 import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
 import {
@@ -335,7 +335,10 @@ export default async function webhookController(fastify: FastifyInstance) {
         });
       }
 
-      if (webhookKey !== secretHeader) {
+      if (
+        typeof secretHeader !== "string" ||
+        !timingSafeStringEqual(webhookKey, secretHeader)
+      ) {
         logger().error("Invalid signature for PostMark webhook.");
         return reply.status(401).send({
           message: "Invalid signature.",
@@ -494,12 +497,16 @@ export default async function webhookController(fastify: FastifyInstance) {
         .update(signedData)
         .digest("base64");
 
-      if (signature !== expectedSignature) {
+      if (
+        typeof signature !== "string" ||
+        !timingSafeStringEqual(signature, expectedSignature)
+      ) {
+        // Don't log expectedSignature: it is a valid signature for the
+        // submitted payload and would allow forging the request.
         logger().info(
           {
             workspaceId,
             signature,
-            expectedSignature,
             url,
             signedData,
             rawBody: request.rawBody,
@@ -520,8 +527,26 @@ export default async function webhookController(fastify: FastifyInstance) {
         });
       }
 
+      // The signature was verified with this workspace's webhook key only, so
+      // only accept events that belong to this workspace. Otherwise a tenant
+      // could sign a payload with its own key and inject events into other
+      // workspaces via each event's metadata.workspaceId.
+      const verifiedWorkspaceId = workspaceId;
+      const workspaceEvents = parsedEvents.filter(
+        (event) => event.msg.metadata.workspaceId === verifiedWorkspaceId,
+      );
+      if (workspaceEvents.length !== parsedEvents.length) {
+        logger().warn(
+          {
+            workspaceId,
+            droppedCount: parsedEvents.length - workspaceEvents.length,
+          },
+          "Dropping Mailchimp webhook events for a different workspace.",
+        );
+      }
+
       await submitMailChimpEvents({
-        events: parsedEvents,
+        events: workspaceEvents,
       });
 
       return reply.status(200).send();
@@ -669,7 +694,10 @@ export default async function webhookController(fastify: FastifyInstance) {
         sharedSecret,
       });
 
-      if (signature !== digest) {
+      if (
+        typeof signature !== "string" ||
+        !timingSafeStringEqual(signature, digest)
+      ) {
         return reply.status(401).send();
       }
 

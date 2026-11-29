@@ -196,8 +196,7 @@ export async function authenticateAdminApiKeyFull({
   logger().debug(
     {
       ...identifier,
-      actualKey,
-      apiKeys,
+      apiKeyIds: apiKeys.map((apiKey) => apiKey.id),
     },
     "API key not found among workspace's API keys",
   );
