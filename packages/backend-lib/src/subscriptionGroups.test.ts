@@ -12,6 +12,7 @@ import { findAllSegmentAssignmentsByIds } from "./segments";
 import {
   generateSubscriptionChangeUrl,
   getSubscriptionGroupSegmentName,
+  getSubscriptionGroupsWithAssignments,
   getSubscriptionGroupUnsubscribedSegmentName,
   getUserSubscriptions,
   inSubscriptionGroup,
@@ -128,15 +129,16 @@ describe("subscriptionGroups", () => {
         jest.doMock("./config", () => ({
           __esModule: true,
           default: jest.fn(() => ({
-            ...jest.requireActual<{ default: () => Config }>("./config").default(),
+            ...jest
+              .requireActual<{ default: () => Config }>("./config")
+              .default(),
             apiBase: "", // Empty string - this is the bug trigger
           })),
         }));
 
         // Re-require after mocking
-        const {
-          generateSubscriptionChangeUrl: generateUrl,
-        } = require("./subscriptionGroups") as typeof import("./subscriptionGroups");
+        const { generateSubscriptionChangeUrl: generateUrl } =
+          require("./subscriptionGroups") as typeof import("./subscriptionGroups");
         const { SubscriptionChange: SubChange } =
           require("./types") as typeof import("./types");
 
@@ -426,6 +428,23 @@ John,subscribe`;
         });
         expect(assignments).toHaveLength(1);
         expect(assignments[0]?.inSegment).toBe(true);
+      });
+
+      it("reports the user as unsubscribed regardless of segment row order", async () => {
+        // Rewrite the main segment row so that it is returned after the
+        // unsubscribed segment by the subscription group -> segments relation.
+        await db()
+          .update(schema.segment)
+          .set({ updatedAt: new Date() })
+          .where(eq(schema.segment.id, mainSegmentId));
+
+        const [assignment] = await getSubscriptionGroupsWithAssignments({
+          workspaceId,
+          subscriptionGroupIds: [subscriptionGroupId],
+          userIds: [userId],
+        });
+        expect(assignment?.segmentId).toBe(mainSegmentId);
+        expect(assignment?.value).toBe(false);
       });
     });
 
