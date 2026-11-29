@@ -250,7 +250,22 @@ export default async function webhookController(fastify: FastifyInstance) {
       }
 
       const wh = new Webhook(webhookKey);
-      const verified = wh.verify(request.rawBody, request.headers);
+      // svix's verify throws a WebhookVerificationError (rather than returning
+      // a falsy value) when headers are missing or the signature doesn't
+      // match, so catch it to respond with 401 instead of 500.
+      let verified = false;
+      try {
+        wh.verify(request.rawBody, request.headers);
+        verified = true;
+      } catch (e) {
+        logger().info(
+          {
+            workspaceId,
+            err: e,
+          },
+          "Resend webhook verification failed.",
+        );
+      }
 
       if (!verified) {
         logger().error(
