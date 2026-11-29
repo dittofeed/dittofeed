@@ -213,6 +213,7 @@ export async function submitAmazonSesEvents(
 
     let timestamp: string;
     let eventName: InternalEventType;
+    const { eventType } = event;
     switch (event.eventType) {
       case AmazonSesNotificationType.Bounce:
         eventName = InternalEventType.EmailBounced;
@@ -234,9 +235,14 @@ export async function submitAmazonSesEvents(
         eventName = InternalEventType.EmailClicked;
         timestamp = event.click.timestamp;
         break;
+      case AmazonSesNotificationType.Send:
+        // Send events are published by SES configuration sets but have no
+        // corresponding internal event. Acknowledge them so SNS doesn't keep
+        // retrying the notification.
+        return ok(undefined);
       default:
         return err(
-          new Error(`Unhandled Amazon SES event type: ${event.eventType}`),
+          new Error(`Unhandled Amazon SES event type: ${String(eventType)}`),
         );
     }
 
