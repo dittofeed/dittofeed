@@ -506,10 +506,20 @@ export function buildDeliverySearchQuery({
     qb,
   });
 
-  const innerLimit = !queryBody.hasContextOrTriggeringFilters
+  // The message_sends CTE is always ordered by processing_time DESC, while the
+  // requested sort is applied in the outer query. Paginating inside the CTE is
+  // therefore only correct for the default sort; otherwise a page would only
+  // contain a reordering of the newest `limit` sends.
+  const isDefaultSort =
+    sortBy === SearchDeliveriesRequestSortByEnum.sentAt &&
+    sortDirection === SortDirectionEnum.Desc;
+  const paginateInOuterQuery =
+    queryBody.hasContextOrTriggeringFilters || !isDefaultSort;
+
+  const innerLimit = !paginateInOuterQuery
     ? `LIMIT ${qb.addQueryValue(limit, "UInt64")} OFFSET ${qb.addQueryValue(offset, "UInt64")}`
     : "";
-  const outerLimit = queryBody.hasContextOrTriggeringFilters
+  const outerLimit = paginateInOuterQuery
     ? `LIMIT ${qb.addQueryValue(limit, "UInt64")} OFFSET ${qb.addQueryValue(offset, "UInt64")}`
     : "";
 

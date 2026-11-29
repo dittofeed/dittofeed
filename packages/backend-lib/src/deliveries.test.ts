@@ -21,6 +21,7 @@ import {
   MessageSendSuccess,
   MessageSendSuccessVariant,
   SmsProviderType,
+  SortDirectionEnum,
 } from "./types";
 import { createWorkspace } from "./workspaces";
 
@@ -1146,6 +1147,69 @@ describe("deliveries", () => {
         expect(deliveries.items.map((d) => d.status)).toEqual([
           InternalEventType.MessageSent,
           InternalEventType.EmailBounced,
+        ]);
+      });
+    });
+
+    describe("when sorting in a non-default order with a limit", () => {
+      let firstMessageId: string;
+      beforeEach(async () => {
+        const userId = randomUUID();
+        firstMessageId = randomUUID();
+        const messageIds = [firstMessageId, randomUUID(), randomUUID()];
+        const start = Date.now();
+        // Submit sends in separate batches so that they get distinct
+        // processing times, oldest first.
+        for (const [i, messageId] of messageIds.entries()) {
+          // Sequential on purpose: each send needs a later processing time.
+          // eslint-disable-next-line no-await-in-loop
+          await submitBatch({
+            workspaceId,
+            data: {
+              batch: [
+                {
+                  userId,
+                  timestamp: new Date(start + i * 1000).toISOString(),
+                  type: EventType.Track,
+                  messageId,
+                  event: InternalEventType.MessageSent,
+                  properties: {
+                    workspaceId,
+                    journeyId: randomUUID(),
+                    nodeId: randomUUID(),
+                    runId: randomUUID(),
+                    templateId: randomUUID(),
+                    messageId,
+                    variant: {
+                      type: ChannelType.Email,
+                      from: "test-from@email.com",
+                      to: "test-to@email.com",
+                      body: "body",
+                      subject: "subject",
+                      provider: {
+                        type: EmailProviderType.SendGrid,
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          });
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise((resolve) => {
+            setTimeout(resolve, 50);
+          });
+        }
+      });
+
+      it("sorts across all deliveries before paginating", async () => {
+        const deliveries = await searchDeliveries({
+          workspaceId,
+          sortDirection: SortDirectionEnum.Asc,
+          limit: 1,
+        });
+        expect(deliveries.items.map((d) => d.originMessageId)).toEqual([
+          firstMessageId,
         ]);
       });
     });
