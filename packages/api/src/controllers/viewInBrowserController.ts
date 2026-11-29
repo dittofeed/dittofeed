@@ -54,7 +54,16 @@ export default async function viewInBrowserController(
         }
       }
 
-      return reply.type("text/html").send(result.value);
+      // The stored email body is rendered from templates and user properties
+      // that are not HTML-escaped. Serve it in a sandboxed, opaque origin so
+      // any scripts it contains can't act with this origin's cookies.
+      return reply
+        .type("text/html")
+        .header(
+          "Content-Security-Policy",
+          "sandbox allow-popups allow-popups-to-escape-sandbox",
+        )
+        .send(result.value);
     },
   );
 }
