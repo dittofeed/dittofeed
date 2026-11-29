@@ -56,6 +56,22 @@ export function generateSecureHash({
   return hash;
 }
 
+/**
+ * Compares two strings in constant time with respect to their contents, to
+ * avoid leaking secrets through response timing.
+ */
+export function timingSafeStringEqual(a: string, b: string): boolean {
+  // Hash both values first so the comparison is fixed-length and doesn't
+  // leak the length of the secret.
+  const aDigest = new Uint8Array(
+    crypto.createHash("sha256").update(a, "utf8").digest(),
+  );
+  const bDigest = new Uint8Array(
+    crypto.createHash("sha256").update(b, "utf8").digest(),
+  );
+  return crypto.timingSafeEqual(aDigest, bDigest);
+}
+
 export function generateSecureKey(length = 32): string {
   return crypto.randomBytes(length).toString("hex");
 }
