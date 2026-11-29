@@ -760,7 +760,12 @@ export async function upsertUserProperty(
             definitionUpdatedAt,
             exampleValue,
           })
-          .where(eq(dbUserProperty.id, id))
+          .where(
+            and(
+              eq(dbUserProperty.id, id),
+              eq(dbUserProperty.workspaceId, workspaceId),
+            ),
+          )
           .returning(),
       );
     } else {

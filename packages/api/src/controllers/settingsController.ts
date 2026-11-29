@@ -151,11 +151,24 @@ export default async function settingsController(fastify: FastifyInstance) {
         body: DefaultSmsProviderResource,
         response: {
           200: PersistedSmsProvider,
+          400: BadRequestResponse,
         },
       },
     },
     async (request, reply) => {
       const { workspaceId, smsProviderId } = request.body;
+
+      const smsProvider = await db().query.smsProvider.findFirst({
+        where: and(
+          eq(schema.smsProvider.id, smsProviderId),
+          eq(schema.smsProvider.workspaceId, workspaceId),
+        ),
+      });
+      if (!smsProvider) {
+        return reply.status(400).send({
+          message: "Invalid payload. SMS provider not found.",
+        });
+      }
 
       await upsert({
         table: schema.defaultSmsProvider,
@@ -228,6 +241,17 @@ export default async function settingsController(fastify: FastifyInstance) {
       const { workspaceId, fromAddress } = request.body;
       let resource: DefaultEmailProviderResource;
       if ("emailProviderId" in request.body) {
+        const emailProvider = await db().query.emailProvider.findFirst({
+          where: and(
+            eq(schema.emailProvider.id, request.body.emailProviderId),
+            eq(schema.emailProvider.workspaceId, workspaceId),
+          ),
+        });
+        if (!emailProvider) {
+          return reply.status(400).send({
+            message: "Invalid payload. Email provider not found.",
+          });
+        }
         resource = request.body;
       } else {
         const emailProvider = await db().query.emailProvider.findFirst({

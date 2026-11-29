@@ -160,7 +160,10 @@ export default async function subscriptionManagementController(
       if (subscriptionGroupId) {
         const targetSubscriptionGroup =
           await db().query.subscriptionGroup.findFirst({
-            where: eq(schema.subscriptionGroup.id, subscriptionGroupId),
+            where: and(
+              eq(schema.subscriptionGroup.id, subscriptionGroupId),
+              eq(schema.subscriptionGroup.workspaceId, workspaceId),
+            ),
           });
 
         changedSubscriptionChannel = targetSubscriptionGroup?.channel;
