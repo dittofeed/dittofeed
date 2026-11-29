@@ -285,9 +285,12 @@ export function SegmentEditorV2({
     segmentsUpdateMutation.mutate({
       id,
       definition: state.editedSegment.definition,
-      name: state.editedSegment.name,
+      // The edited copy is taken when the editor mounts and isn't updated
+      // when the segment is renamed via the title, so use the saved name to
+      // avoid reverting a rename.
+      name: segment?.name ?? state.editedSegment.name,
     });
-  }, [id, segmentsUpdateMutation, state.editedSegment]);
+  }, [id, segment?.name, segmentsUpdateMutation, state.editedSegment]);
 
   const handleDuplicate = useCallback(() => {
     if (!segment || duplicateSegmentMutation.isPending) {
