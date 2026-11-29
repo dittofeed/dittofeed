@@ -350,7 +350,7 @@ function getMenuItems(authMode: string | undefined): MenuItemGroup[] {
           url: `/settings#${settingsSectionIds.smsChannel}`,
           icon: SmsOutlined,
           description:
-            "Configure email settings, including the email provider credentials.",
+            "Configure SMS settings, including the SMS provider credentials.",
         },
         {
           id: "webhook",
