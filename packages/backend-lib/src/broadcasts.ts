@@ -20,6 +20,7 @@ import {
   JourneyNodeType,
   MessageTemplateResource,
   MessageTemplateResourceDefinition,
+  MessageVariant,
   SavedHasStartedJourneyResource,
   SavedSegmentResource,
   SegmentDefinition,
@@ -156,6 +157,27 @@ const DEFAULT_BROADCAST_SEGMENT_DEFINITION: SegmentDefinition = {
   nodes: [],
 };
 
+function getBroadcastMessageVariant({
+  channel,
+  templateId,
+}: {
+  channel: ChannelType;
+  templateId: string;
+}): MessageVariant {
+  switch (channel) {
+    case ChannelType.Email:
+      return { type: ChannelType.Email, templateId };
+    case ChannelType.Sms:
+      return { type: ChannelType.Sms, templateId };
+    case ChannelType.Webhook:
+      return { type: ChannelType.Webhook, templateId };
+    case ChannelType.MobilePush:
+      return { type: ChannelType.MobilePush, templateId };
+    default:
+      return assertUnreachable(channel);
+  }
+}
+
 export async function upsertBroadcast({
   workspaceId,
   broadcastId: id,
@@ -250,10 +272,10 @@ export async function upsertBroadcast({
         type: JourneyNodeType.MessageNode,
         name: "Broadcast Message",
         subscriptionGroupId: sgId ?? subscriptionGroup?.id,
-        variant: {
-          type: ChannelType.Email,
+        variant: getBroadcastMessageVariant({
+          channel: messageTemplateDefinition.type,
           templateId: messageTemplate.id,
-        },
+        }),
         child: JourneyNodeType.ExitNode,
       },
     ],
