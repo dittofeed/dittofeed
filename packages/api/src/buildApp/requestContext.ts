@@ -11,6 +11,7 @@ import { FastifyInstance, FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
 
 import { getWorkspaceId } from "../workspace";
+import { isAuthorizedForRoute } from "./rolePolicy";
 
 export function requestToSessionValue(request: FastifyRequest):
   | {
@@ -85,6 +86,31 @@ const requestContext = fp(async (fastify: FastifyInstance) => {
         "workspace id does not match",
       );
       return reply.status(403).send();
+    }
+
+    // Embedded sessions are scoped by their own session permissions.
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    const { embeddedSession } = request.raw as {
+      embeddedSession?: EmbeddedSession;
+    };
+    if (!embeddedSession) {
+      const roles = memberRoles.flatMap((r) =>
+        r.workspaceId === workspace.id ? r.role : [],
+      );
+      const route = request.routeOptions.url ?? request.url;
+      if (!isAuthorizedForRoute({ method: request.method, route, roles })) {
+        logger().info(
+          {
+            workspaceId,
+            memberId: member.id,
+            roles,
+            method: request.method,
+            route,
+          },
+          "member role not authorized for route",
+        );
+        return reply.status(403).send();
+      }
     }
 
     request.requestContext.set("workspace", workspace);
