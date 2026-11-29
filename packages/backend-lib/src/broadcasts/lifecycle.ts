@@ -54,6 +54,7 @@ export async function startRecomputeBroadcastSegmentWorkflow({
         },
         "Recompute broadcast segment workflow already started.",
       );
+      return;
     }
     throw e;
   }
