@@ -13,7 +13,11 @@ import { v4 as uuid, validate as validateUuid } from "uuid";
 
 import { submitBatch } from "./apps/batch";
 import config from "./config";
-import { generateSecureHash, generateSecureKey } from "./crypto";
+import {
+  generateSecureHash,
+  generateSecureKey,
+  timingSafeStringEqual,
+} from "./crypto";
 import {
   db,
   insert,
@@ -640,7 +644,7 @@ export async function lookupUserForSubscriptions({
       identifier,
       subscriptionSecret: secretValue,
     });
-    return hash === generatedHash;
+    return timingSafeStringEqual(hash, generatedHash);
   });
 
   if (!userId) {

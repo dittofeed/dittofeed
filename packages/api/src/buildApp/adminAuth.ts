@@ -1,3 +1,4 @@
+import { timingSafeStringEqual } from "backend-lib/src/crypto";
 import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
 import logger from "backend-lib/src/logger";
@@ -183,7 +184,7 @@ export async function authenticateAdminApiKeyFull({
       continue;
     }
     if (definitionResult.value.key) {
-      if (definitionResult.value.key === actualKey) {
+      if (timingSafeStringEqual(definitionResult.value.key, actualKey)) {
         return {
           workspaceId: apiKey.workspaceId,
           keyId: apiKey.id,
