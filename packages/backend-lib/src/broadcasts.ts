@@ -644,14 +644,15 @@ export async function upsertBroadcastV2({
 
         let defaultSubscriptionGroup: SubscriptionGroup | undefined;
         if (!subscriptionGroupId) {
-          defaultSubscriptionGroup =
-            await db().query.subscriptionGroup.findFirst({
+          defaultSubscriptionGroup = await tx.query.subscriptionGroup.findFirst(
+            {
               where: and(
                 eq(dbSubscriptionGroup.workspaceId, workspaceId),
                 eq(dbSubscriptionGroup.channel, channel),
               ),
               orderBy: [asc(dbSubscriptionGroup.createdAt)],
-            });
+            },
+          );
         }
 
         const insertedConfig: BroadcastV2Config = config ?? {
