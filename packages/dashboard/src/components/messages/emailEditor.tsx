@@ -81,6 +81,10 @@ function PreviewIframe({ body }: { body?: string }) {
     <iframe
       srcDoc={newBody}
       title="email-body-preview"
+      // Rendered previews can contain user property values, which are not
+      // escaped. Sandbox the iframe so scripts can't run with the dashboard's
+      // origin.
+      sandbox="allow-popups allow-popups-to-escape-sandbox"
       style={{
         border: "none",
         height: "100%",

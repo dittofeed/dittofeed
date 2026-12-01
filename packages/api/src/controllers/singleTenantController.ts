@@ -1,5 +1,6 @@
 import { Type, TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import backendConfig from "backend-lib/src/config";
+import { timingSafeStringEqual } from "backend-lib/src/crypto";
 import logger from "backend-lib/src/logger";
 import { SESSION_KEY } from "backend-lib/src/requestContext";
 import { FastifyInstance } from "fastify";
@@ -29,7 +30,7 @@ export default async function authController(fastify: FastifyInstance) {
         });
       }
 
-      if (request.body.password !== password) {
+      if (!timingSafeStringEqual(request.body.password, password)) {
         return reply.status(401).send({
           error: "Invalid password.",
         });

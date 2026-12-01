@@ -160,7 +160,10 @@ export default async function subscriptionManagementController(
       if (subscriptionGroupId) {
         const targetSubscriptionGroup =
           await db().query.subscriptionGroup.findFirst({
-            where: eq(schema.subscriptionGroup.id, subscriptionGroupId),
+            where: and(
+              eq(schema.subscriptionGroup.id, subscriptionGroupId),
+              eq(schema.subscriptionGroup.workspaceId, workspaceId),
+            ),
           });
 
         changedSubscriptionChannel = targetSubscriptionGroup?.channel;
@@ -241,7 +244,17 @@ export default async function subscriptionManagementController(
         previewSubmitted,
       });
 
-      return reply.type("text/html").send(html);
+      // The page is rendered from a workspace-authored Liquid template.
+      // Sandbox it into an opaque origin so template content can't run
+      // scripts with this origin's cookies (e.g. against the dashboard API).
+      // Scripts and forms are still allowed for the page's own behavior.
+      return reply
+        .type("text/html")
+        .header(
+          "Content-Security-Policy",
+          "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
+        )
+        .send(html);
     },
   );
 

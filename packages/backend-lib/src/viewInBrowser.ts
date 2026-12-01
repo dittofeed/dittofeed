@@ -2,7 +2,7 @@ import { err, ok, Result } from "neverthrow";
 
 import { getObject, putObject, storage } from "./blobStorage";
 import config from "./config";
-import { generateSecureHash } from "./crypto";
+import { generateSecureHash, timingSafeStringEqual } from "./crypto";
 
 export function generateViewInBrowserHash({
   workspaceId,
@@ -111,7 +111,7 @@ export async function getEmailForViewInBrowser({
     secret: secretKey,
   });
 
-  if (hash !== expectedHash) {
+  if (!timingSafeStringEqual(hash, expectedHash)) {
     return err("InvalidHash");
   }
 

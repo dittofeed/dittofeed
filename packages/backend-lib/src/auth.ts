@@ -5,7 +5,7 @@ import { schemaValidate } from "isomorphic-lib/src/resultHandling/schemaValidati
 import { err, ok, Result } from "neverthrow";
 import { validate } from "uuid";
 
-import { generateSecureKey } from "./crypto";
+import { generateSecureKey, timingSafeStringEqual } from "./crypto";
 import { db } from "./db";
 import {
   secret as dbSecret,
@@ -99,10 +99,18 @@ export async function validateWriteKey({
     where: eq(dbSecret.id, secretKeyId),
     with: {
       workspace: true,
+      writeKeys: {
+        columns: {
+          id: true,
+        },
+      },
     },
   });
 
-  if (!writeKeySecret) {
+  // Only secrets that back a write key may be used to authenticate events.
+  // Without this check any secret with a plain value (e.g. the subscription
+  // HMAC secret) would be accepted as a write key.
+  if (!writeKeySecret || writeKeySecret.writeKeys.length === 0) {
     return err("InvalidWriteKey");
   }
   if (!canWorkspaceReceiveEvents({ workspace: writeKeySecret.workspace })) {
@@ -110,7 +118,9 @@ export async function validateWriteKey({
   }
 
   // Compare the secretKeyValue with the value from the database
-  return writeKeySecret.value === secretKeyValue
+  return writeKeySecret.value &&
+    secretKeyValue &&
+    timingSafeStringEqual(writeKeySecret.value, secretKeyValue)
     ? ok(writeKeySecret.workspaceId)
     : err("InvalidWriteKey");
 }
@@ -127,7 +137,6 @@ export async function getOrCreateWriteKey({
     {
       writeKeyName,
       workspaceId,
-      writeKeyValue,
     },
     "creating write key",
   );

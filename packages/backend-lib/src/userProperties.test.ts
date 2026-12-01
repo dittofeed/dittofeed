@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { eq } from "drizzle-orm";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 
 import { db, insert } from "./db";
@@ -23,6 +24,7 @@ import {
   findAllUserPropertyResources,
   findUserIdsByUserPropertyValue,
   insertUserPropertyAssignments,
+  upsertUserProperty,
   UserPropertyBulkUpsertItem,
 } from "./userProperties";
 
@@ -40,6 +42,53 @@ describe("userProperties", () => {
         },
       }),
     );
+  });
+
+  describe("upsertUserProperty", () => {
+    describe("when updating by id a user property from another workspace", () => {
+      it("does not modify the other workspace's user property", async () => {
+        const otherWorkspace = unwrap(
+          await insert({
+            table: dbWorkspace,
+            values: {
+              id: randomUUID(),
+              name: `workspace-${randomUUID()}`,
+              updatedAt: new Date(),
+            },
+          }),
+        );
+        const foreignUserProperty = unwrap(
+          await insert({
+            table: dbUserProperty,
+            values: {
+              id: randomUUID(),
+              workspaceId: otherWorkspace.id,
+              name: "foreign",
+              definition: {
+                type: UserPropertyDefinitionType.Trait,
+                path: "foreign",
+              } satisfies UserPropertyDefinition,
+              exampleValue: "original",
+            },
+          }),
+        );
+
+        await expect(
+          upsertUserProperty({
+            workspaceId: workspace.id,
+            id: foreignUserProperty.id,
+            name: "",
+            exampleValue: "modified",
+          }),
+        ).rejects.toThrow();
+
+        const after = await db().query.userProperty.findFirst({
+          where: eq(dbUserProperty.id, foreignUserProperty.id),
+        });
+        expect(after?.exampleValue).toEqual("original");
+        expect(after?.workspaceId).toEqual(otherWorkspace.id);
+      });
+    });
   });
 
   describe("findAllUserPropertyAssignments", () => {

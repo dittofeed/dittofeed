@@ -84,4 +84,25 @@ describe("validateWriteKey", () => {
       expect(result!._unsafeUnwrapErr()).toBe("InvalidWriteKey");
     });
   });
+
+  describe("when the secret is not backing a write key", () => {
+    beforeEach(async () => {
+      const [secret] = await db()
+        .insert(dbSecret)
+        .values({
+          workspaceId: workspace.id,
+          name: "not-a-write-key",
+          value: "some-secret-value",
+        })
+        .returning();
+      result = await validateWriteKey({
+        writeKey: `Basic ${toBase64(`${secret?.id ?? ""}:some-secret-value`)}`,
+      });
+    });
+    it("should return InvalidWriteKey", () => {
+      expect(result?.isErr()).toBe(true);
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+      expect(result!._unsafeUnwrapErr()).toBe("InvalidWriteKey");
+    });
+  });
 });
