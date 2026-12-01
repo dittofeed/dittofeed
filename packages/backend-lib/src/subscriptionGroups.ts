@@ -111,6 +111,14 @@ export function getSubscriptionGroupDetails(
   };
 }
 
+export function getSubscriptionGroupSegmentName(id: string) {
+  return `subscriptionGroup-${id}`;
+}
+
+export function getSubscriptionGroupUnsubscribedSegmentName(id: string) {
+  return `subscriptionGroup-unsubscribed-${id}`;
+}
+
 export async function getSubscriptionGroupsWithAssignments({
   workspaceId,
   subscriptionGroupIds: subscriptionGroupIdsUnsafe,
@@ -139,9 +147,20 @@ export async function getSubscriptionGroupsWithAssignments({
     },
   });
 
-  const segmentIds = subscriptionGroups.flatMap((sg) =>
-    sg.segments.map((s) => s.id),
-  );
+  // Each subscription group has two internal segments: the main
+  // (subscribed) segment and the unsubscribed segment. Only the main segment's
+  // membership represents the subscription status, so select it by name
+  // rather than relying on the (unordered) relation order.
+  const mainSegmentIdBySubscriptionGroupId = new Map<string, string>();
+  for (const sg of subscriptionGroups) {
+    const mainSegmentName = getSubscriptionGroupSegmentName(sg.id);
+    const mainSegment = sg.segments.find((s) => s.name === mainSegmentName);
+    if (mainSegment) {
+      mainSegmentIdBySubscriptionGroupId.set(sg.id, mainSegment.id);
+    }
+  }
+
+  const segmentIds = Array.from(mainSegmentIdBySubscriptionGroupId.values());
   // Use the efficient batch version
   const assignmentsByUser = await findAllSegmentAssignmentsByIdsForUsers({
     workspaceId,
@@ -150,7 +169,7 @@ export async function getSubscriptionGroupsWithAssignments({
   });
 
   return subscriptionGroups.flatMap((sg) => {
-    const segmentId = sg.segments[0]?.id;
+    const segmentId = mainSegmentIdBySubscriptionGroupId.get(sg.id);
     if (!segmentId) {
       logger().error(
         {
@@ -191,14 +210,6 @@ export async function getSubscriptionGroupWithAssignment({
     userIds: [userId],
   });
   return results[0] ?? null;
-}
-
-export function getSubscriptionGroupSegmentName(id: string) {
-  return `subscriptionGroup-${id}`;
-}
-
-export function getSubscriptionGroupUnsubscribedSegmentName(id: string) {
-  return `subscriptionGroup-unsubscribed-${id}`;
 }
 
 function mapUpsertValidationError(

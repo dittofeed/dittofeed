@@ -447,6 +447,19 @@ function MessageNodeFields({
           subscriptionGroups: subscriptionGroups ?? [],
         });
 
+        if (props.channel !== channel) {
+          // Templates and provider/sender overrides are channel specific, so
+          // keeping them would leave the node pointing at a template of the
+          // previous channel (which fails at send time) or with an override
+          // that's invalid for the new channel.
+          props.templateId = undefined;
+          if ("providerOverride" in props) {
+            delete props.providerOverride;
+          }
+          if ("senderOverride" in props) {
+            delete props.senderOverride;
+          }
+        }
         props.channel = channel;
         props.subscriptionGroupId = defaultSubscriptionGroup?.id;
       }

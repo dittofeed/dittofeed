@@ -54,7 +54,7 @@ import {
   RelatedResourceProperties,
 } from "isomorphic-lib/src/types";
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { omit } from "remeda";
 import { Updater, useImmer } from "use-immer";
 import { v4 as uuid } from "uuid";
@@ -503,6 +503,14 @@ export function UserEventsTable({
     referenceDate: new Date(initialEndDate),
     customDateRange: null,
   });
+
+  // Pagination is offset based, so go back to the first page when the event
+  // filters change; otherwise a narrower filter can land on an empty page.
+  useEffect(() => {
+    setState((draft) => {
+      draft.query.offset = 0;
+    });
+  }, [userEventsFilterState, setState]);
 
   const messages = useMemo(
     () =>

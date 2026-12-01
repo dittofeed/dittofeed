@@ -103,6 +103,113 @@ type SegmentGroupedOption = GroupedOption<SegmentNodeType>;
 const selectorWidth = "192px";
 const secondarySelectorWidth = "128px";
 
+function getDefaultSegmentOperator(type: SegmentOperatorType): SegmentOperator {
+  switch (type) {
+    case SegmentOperatorType.Equals: {
+      return {
+        type: SegmentOperatorType.Equals,
+        value: "",
+      };
+    }
+    case SegmentOperatorType.Within: {
+      return {
+        type: SegmentOperatorType.Within,
+        windowSeconds: 0,
+      };
+    }
+    case SegmentOperatorType.HasBeen: {
+      return {
+        type: SegmentOperatorType.HasBeen,
+        comparator: SegmentHasBeenOperatorComparator.GTE,
+        value: "",
+        windowSeconds: 0,
+      };
+    }
+    case SegmentOperatorType.Exists: {
+      return {
+        type: SegmentOperatorType.Exists,
+      };
+    }
+    case SegmentOperatorType.NotExists: {
+      return {
+        type: SegmentOperatorType.NotExists,
+      };
+    }
+    case SegmentOperatorType.NotEquals: {
+      return {
+        type: SegmentOperatorType.NotEquals,
+        value: "",
+      };
+    }
+    case SegmentOperatorType.LessThan: {
+      return {
+        type: SegmentOperatorType.LessThan,
+        value: 0,
+      };
+    }
+    case SegmentOperatorType.GreaterThanOrEqual: {
+      return {
+        type: SegmentOperatorType.GreaterThanOrEqual,
+        value: 0,
+      };
+    }
+    case SegmentOperatorType.AbsoluteTimestamp: {
+      // Create tomorrow at current hour with minutes/seconds set to 0
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setMinutes(0, 0, 0); // Set minutes, seconds, milliseconds to 0
+      return {
+        type: SegmentOperatorType.AbsoluteTimestamp,
+        absoluteTimestamp: tomorrow.toISOString(),
+        direction: CursorDirectionEnum.After,
+      };
+    }
+    default: {
+      return assertUnreachable(type);
+    }
+  }
+}
+
+function getDefaultKeyedPerformedPropertiesOperator(
+  type: KeyedPerformedPropertiesOperator["type"],
+): KeyedPerformedPropertiesOperator {
+  switch (type) {
+    case SegmentOperatorType.Equals:
+      return { type: SegmentOperatorType.Equals, value: "" };
+    case SegmentOperatorType.NotEquals:
+      return { type: SegmentOperatorType.NotEquals, value: "" };
+    case SegmentOperatorType.Exists:
+      return { type: SegmentOperatorType.Exists };
+    case SegmentOperatorType.GreaterThanOrEqual:
+      return { type: SegmentOperatorType.GreaterThanOrEqual, value: 0 };
+    case SegmentOperatorType.LessThan:
+      return { type: SegmentOperatorType.LessThan, value: 0 };
+    default:
+      return assertUnreachable(type);
+  }
+}
+
+/**
+ * Returns the operator to use when switching an existing operator to a new
+ * type. Operators have type-specific fields (e.g. numeric `value` for
+ * GreaterThanOrEqual), so only mutating `type` can leave a value of the wrong
+ * shape behind, which the API then rejects. Keeps the previous value when it
+ * has the same type.
+ */
+function withChangedOperatorType<T extends SegmentOperator>(
+  existing: T,
+  next: T,
+): T {
+  if (
+    "value" in existing &&
+    "value" in next &&
+    typeof existing.value === typeof next.value
+  ) {
+    return { ...next, value: existing.value };
+  }
+  return next;
+}
+
 interface SegmentEditorState {
   disabled?: boolean;
   editedSegment: SegmentResource;
@@ -938,7 +1045,12 @@ function LastPerformedSelect({ node }: { node: LastPerformedSegmentNode }) {
           if (!existingProperty) {
             return;
           }
-          existingProperty.operator.type = newOperator;
+          if (existingProperty.operator.type !== newOperator) {
+            existingProperty.operator = withChangedOperatorType(
+              existingProperty.operator,
+              getDefaultSegmentOperator(newOperator),
+            );
+          }
         }
       });
     };
@@ -1185,7 +1297,12 @@ function LastPerformedSelect({ node }: { node: LastPerformedSegmentNode }) {
           if (!existingProperty) {
             return;
           }
-          existingProperty.operator.type = newOperator;
+          if (existingProperty.operator.type !== newOperator) {
+            existingProperty.operator = withChangedOperatorType(
+              existingProperty.operator,
+              getDefaultSegmentOperator(newOperator),
+            );
+          }
         }
       });
     };
@@ -1454,7 +1571,12 @@ function PerformedSelect({ node }: { node: PerformedSegmentNode }) {
           if (!existingProperty) {
             return;
           }
-          existingProperty.operator.type = newOperator;
+          if (existingProperty.operator.type !== newOperator) {
+            existingProperty.operator = withChangedOperatorType(
+              existingProperty.operator,
+              getDefaultSegmentOperator(newOperator),
+            );
+          }
         }
       });
     };
@@ -1802,7 +1924,12 @@ function KeyedPerformedSelect({ node }: { node: KeyedPerformedSegmentNode }) {
           if (!existingProperty) {
             return;
           }
-          existingProperty.operator.type = newOperator;
+          if (existingProperty.operator.type !== newOperator) {
+            existingProperty.operator = withChangedOperatorType(
+              existingProperty.operator,
+              getDefaultKeyedPerformedPropertiesOperator(newOperator),
+            );
+          }
         }
       });
     };
@@ -2524,81 +2651,7 @@ function TraitSelect({ node }: { node: TraitSegmentNode }) {
                 segmentNode.type === SegmentNodeType.Trait &&
                 newValue.id !== segmentNode.operator.type
               ) {
-                let nodeOperator: SegmentOperator;
-                switch (newValue.id) {
-                  case SegmentOperatorType.Equals: {
-                    nodeOperator = {
-                      type: SegmentOperatorType.Equals,
-                      value: "",
-                    };
-                    break;
-                  }
-                  case SegmentOperatorType.Within: {
-                    nodeOperator = {
-                      type: SegmentOperatorType.Within,
-                      windowSeconds: 0,
-                    };
-                    break;
-                  }
-                  case SegmentOperatorType.HasBeen: {
-                    nodeOperator = {
-                      type: SegmentOperatorType.HasBeen,
-                      comparator: SegmentHasBeenOperatorComparator.GTE,
-                      value: "",
-                      windowSeconds: 0,
-                    };
-                    break;
-                  }
-                  case SegmentOperatorType.Exists: {
-                    nodeOperator = {
-                      type: SegmentOperatorType.Exists,
-                    };
-                    break;
-                  }
-                  case SegmentOperatorType.NotExists: {
-                    nodeOperator = {
-                      type: SegmentOperatorType.NotExists,
-                    };
-                    break;
-                  }
-                  case SegmentOperatorType.NotEquals: {
-                    nodeOperator = {
-                      type: SegmentOperatorType.NotEquals,
-                      value: "",
-                    };
-                    break;
-                  }
-                  case SegmentOperatorType.LessThan: {
-                    nodeOperator = {
-                      type: SegmentOperatorType.LessThan,
-                      value: 0,
-                    };
-                    break;
-                  }
-                  case SegmentOperatorType.GreaterThanOrEqual: {
-                    nodeOperator = {
-                      type: SegmentOperatorType.GreaterThanOrEqual,
-                      value: 0,
-                    };
-                    break;
-                  }
-                  case SegmentOperatorType.AbsoluteTimestamp: {
-                    // Create tomorrow at current hour with minutes/seconds set to 0
-                    const tomorrow = new Date();
-                    tomorrow.setDate(tomorrow.getDate() + 1);
-                    tomorrow.setMinutes(0, 0, 0); // Set minutes, seconds, milliseconds to 0
-                    nodeOperator = {
-                      type: SegmentOperatorType.AbsoluteTimestamp,
-                      absoluteTimestamp: tomorrow.toISOString(),
-                      direction: CursorDirectionEnum.After,
-                    };
-                    break;
-                  }
-                  default: {
-                    assertUnreachable(newValue.id);
-                  }
-                }
-                segmentNode.operator = nodeOperator;
+                segmentNode.operator = getDefaultSegmentOperator(newValue.id);
               }
             });
           }}
