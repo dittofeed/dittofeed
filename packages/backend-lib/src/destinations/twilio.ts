@@ -123,6 +123,10 @@ export async function submitTwilioEvents({
 
   switch (TwilioEvent.SmsStatus) {
     case TwilioMessageStatus.Failed:
+    // Twilio reports a handset it could not reach as `undelivered`, not
+    // `failed`. Dropping it loses the only signal we get for those messages.
+    // falls through
+    case TwilioMessageStatus.Undelivered:
       eventName = InternalEventType.SmsFailed;
       break;
     case TwilioMessageStatus.Delivered:
