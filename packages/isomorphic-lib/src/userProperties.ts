@@ -66,6 +66,26 @@ function processUserProperty(
   return ok(value);
 }
 
+/**
+ * Assignments for trait-style properties are stored as the raw text that
+ * ClickHouse's JSON_VALUE returns, so a string trait like "01234" arrives
+ * unquoted and the lenient parser turns it into the number 1234. When the
+ * parsed scalar does not print back to the same text (leading zeros, trailing
+ * fraction zeros, a big integer that lost a leading zero), the stored text is
+ * the faithful value: keep it as a string. Postal codes and phone numbers are
+ * the common case.
+ */
+function preserveNumericText(raw: string, parsed: JSONValue): JSONValue {
+  if (typeof parsed !== "number" && typeof parsed !== "string") {
+    return parsed;
+  }
+  const text = raw.trim();
+  if (text.startsWith('"')) {
+    return parsed;
+  }
+  return String(parsed) === text ? parsed : text;
+}
+
 export function parseUserProperty(
   definition: UserPropertyDefinition,
   value: string,
@@ -74,7 +94,10 @@ export function parseUserProperty(
   if (parsed.isErr()) {
     return ok(value);
   }
-  const processed = processUserProperty(definition, parsed.value);
+  const processed = processUserProperty(
+    definition,
+    preserveNumericText(value, parsed.value),
+  );
   if (processed.isErr()) {
     return err(processed.error);
   }

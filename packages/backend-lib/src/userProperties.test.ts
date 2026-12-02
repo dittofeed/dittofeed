@@ -364,6 +364,42 @@ describe("userProperties", () => {
         expect(typeof actualAssignments.largeNumberProp).toBe("string");
       });
     });
+
+    describe("when a trait value is a string of digits with a leading zero", () => {
+      it("keeps the leading zero", async () => {
+        const [up] = await db()
+          .insert(dbUserProperty)
+          .values({
+            id: randomUUID(),
+            workspaceId: workspace.id,
+            name: "postalCode",
+            updatedAt: new Date(),
+            definition: {
+              type: UserPropertyDefinitionType.Trait,
+              path: "postalCode",
+            } satisfies UserPropertyDefinition,
+          })
+          .returning();
+        if (!up) {
+          throw new Error("Failed to create user property");
+        }
+
+        // JSON_VALUE stores string traits unquoted, exactly like this.
+        await insertUserPropertyAssignments([
+          {
+            workspaceId: workspace.id,
+            userId: "userId",
+            userPropertyId: up.id,
+            value: "01234",
+          },
+        ]);
+        const actualAssignments = await findAllUserPropertyAssignments({
+          userId: "userId",
+          workspaceId: workspace.id,
+        });
+        expect(actualAssignments.postalCode).toBe("01234");
+      });
+    });
   });
 
   describe("findAllUserPropertyAssignmentsForWorkspace", () => {
