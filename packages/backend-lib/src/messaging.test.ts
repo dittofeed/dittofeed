@@ -13,6 +13,7 @@ import {
 
 import config from "./config";
 import { insert } from "./db";
+import { clickhouseClient } from "./clickhouse";
 import { getStoredEmailForViewInBrowser } from "./viewInBrowser";
 import {
   messageTemplate as dbMessageTemplate,
@@ -1100,6 +1101,80 @@ describe("messaging", () => {
           BatchMessageUsersResultTypeEnum.Success,
         );
       });
+    });
+  });
+  describe("when a template references a stored user property by name", () => {
+    it("renders the stored value", async () => {
+      const { subscriptionGroup } = await setupEmailTemplate(workspace);
+      await upsertEmailProvider({
+        workspaceId: workspace.id,
+        config: { type: EmailProviderType.Test },
+        setDefault: true,
+      });
+
+      const userPropertyId = randomUUID();
+      await insert({
+        table: dbUserProperty,
+        values: {
+          id: userPropertyId,
+          workspaceId: workspace.id,
+          name: "postalCode",
+          definition: {
+            type: UserPropertyDefinitionType.Trait,
+            path: "postalCode",
+          },
+          updatedAt: new Date(),
+          createdAt: new Date(),
+        },
+      }).then(unwrap);
+
+      const userId = randomUUID();
+      await clickhouseClient().insert({
+        table: `computed_property_assignments_v2 (workspace_id, type, computed_property_id, user_id, segment_value, user_property_value, max_event_time, assigned_at)`,
+        values: [
+          {
+            workspace_id: workspace.id,
+            type: "user_property",
+            computed_property_id: userPropertyId,
+            user_id: userId,
+            segment_value: false,
+            user_property_value: "SW1A 1AA",
+            max_event_time: new Date().toISOString(),
+            assigned_at: new Date().toISOString(),
+          },
+        ],
+        format: "JSONEachRow",
+      });
+
+      const template = await insert({
+        table: dbMessageTemplate,
+        values: {
+          id: randomUUID(),
+          workspaceId: workspace.id,
+          name: `template-${randomUUID()}`,
+          definition: {
+            type: ChannelType.Email,
+            from: "support@company.com",
+            subject: "Hello",
+            body: "Zip: {{ user.postalCode }}{% unsubscribe_link here %}",
+          } satisfies EmailTemplateResource,
+          updatedAt: new Date(),
+          createdAt: new Date(),
+        },
+      }).then(unwrap);
+
+      const result = await batchMessageUsers({
+        workspaceId: workspace.id,
+        templateId: template.id,
+        subscriptionGroupId: subscriptionGroup.id,
+        channel: ChannelType.Email,
+        users: [{ id: userId, properties: { email: "user@test.com" } }],
+      });
+
+      expect(result.results).toHaveLength(1);
+      expect(result.results[0]?.type).toBe(
+        BatchMessageUsersResultTypeEnum.Success,
+      );
     });
   });
   describe("when sending email with base64 encoded attachments", () => {
