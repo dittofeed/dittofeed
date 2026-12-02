@@ -2584,11 +2584,14 @@ export async function batchMessageUsers(
   // Convert getUsers response to UserPropertyAssignments format
   const userPropertiesMap = new Map(
     usersResult.value.users.map((user) => {
-      // Convert properties from getUsers format to UserPropertyAssignments format
+      // Convert properties from getUsers format to UserPropertyAssignments format.
+      // Templates address user properties by name (`{{ user.postalCode }}`), so
+      // key by name. Keying by id made every stored property unreachable in
+      // batch sends.
       const assignments: UserPropertyAssignments = {};
-      for (const [propertyId, property] of Object.entries(user.properties)) {
+      for (const property of Object.values(user.properties)) {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        assignments[propertyId] = property.value;
+        assignments[property.name] = property.value;
       }
       return [user.id, assignments];
     }),
