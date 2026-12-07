@@ -142,6 +142,18 @@ export default async function webhookController(fastify: FastifyInstance) {
           return reply.status(401).send({ message: "Invalid signature" });
         }
 
+        const { amazonSesTopicArns } = backendConfig();
+        if (
+          amazonSesTopicArns.length > 0 &&
+          !amazonSesTopicArns.includes(body.TopicArn)
+        ) {
+          logger().error(
+            { topicArn: body.TopicArn },
+            "Unexpected topic for AmazonSES webhook.",
+          );
+          return reply.status(401).send({ message: "Invalid topic" });
+        }
+
         span.setAttribute("type", body.Type);
         switch (body.Type) {
           // Amazon will send a confirmation Type event we must use to enable (subscribe to) the webhook.
