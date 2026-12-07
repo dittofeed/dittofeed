@@ -113,6 +113,7 @@ const BaseRawConfigProps = {
   openIdClientId: Type.Optional(Type.String()),
   openIdClientSecret: Type.Optional(Type.String()),
   allowedOrigins: Type.Optional(Type.String()),
+  amazonSesTopicArns: Type.Optional(Type.String()),
   blobStorageEndpoint: Type.Optional(Type.String()),
   blobStorageInternalEndpoint: Type.Optional(Type.String()),
   blobStorageAccessKeyId: Type.Optional(Type.String()),
@@ -268,6 +269,7 @@ export type Config = Overwrite<
   RawConfig,
   {
     allowedOrigins: string[];
+    amazonSesTopicArns: string[];
     assignmentSequentialConsistency: boolean;
     authMode: AuthMode;
     blobStorageAccessKeyId: string;
@@ -700,6 +702,10 @@ function parseRawConfig(rawConfig: RawConfig): Config {
       : 150,
     sessionCookieSecure: rawConfig.sessionCookieSecure === "true",
     allowedOrigins: (rawConfig.allowedOrigins ?? dashboardUrl).split(","),
+    amazonSesTopicArns: (rawConfig.amazonSesTopicArns ?? "")
+      .split(",")
+      .map((arn) => arn.trim())
+      .filter((arn) => arn.length > 0),
     enableBlobStorage: rawConfig.enableBlobStorage === "true",
     // Gate cold storage behavior (default false)
     enableColdStorage,
