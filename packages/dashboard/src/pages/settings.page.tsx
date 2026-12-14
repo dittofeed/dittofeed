@@ -914,6 +914,61 @@ function MailChimpConfig() {
   );
 }
 
+function MailkubeConfig() {
+  const secretAvailability = useSecretAvailability();
+
+  return (
+    <Fields
+      sections={[
+        {
+          id: "mailkube-section",
+          fieldGroups: [
+            {
+              id: "mailkube-fields",
+              name: "Mailkube",
+              fields: [
+                {
+                  id: "mailkube-api-key",
+                  type: "secret",
+                  fieldProps: {
+                    name: SecretNames.Mailkube,
+                    secretKey: "apiKey",
+                    label: "API Key",
+                    helperText: "API key used to send emails via Mailkube.",
+                    type: EmailProviderType.Mailkube,
+                    saved: isSecretSaved(
+                      SecretNames.Mailkube,
+                      "apiKey",
+                      secretAvailability,
+                    ),
+                  },
+                },
+                {
+                  id: "mailkube-webhook-key",
+                  type: "secret",
+                  fieldProps: {
+                    name: SecretNames.Mailkube,
+                    secretKey: "webhookKey",
+                    label: "Webhook Signing Secret",
+                    helperText:
+                      "Mailkube webhook signing secret, used to verify webhook requests.",
+                    type: EmailProviderType.Mailkube,
+                    saved: isSecretSaved(
+                      SecretNames.Mailkube,
+                      "webhookKey",
+                      secretAvailability,
+                    ),
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ]}
+    />
+  );
+}
+
 function ResendConfig() {
   const secretAvailability = useSecretAvailability();
 
@@ -1257,6 +1312,7 @@ function EmailChannelConfig() {
       <ResendConfig />
       <PostMarkConfig />
       <MailChimpConfig />
+      <MailkubeConfig />
       <SmtpConfig />
     </>
   );

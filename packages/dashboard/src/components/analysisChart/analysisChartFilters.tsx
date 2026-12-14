@@ -476,6 +476,11 @@ export function NewAnalysisFilterButton({
                       id: "Smtp",
                     },
                     {
+                      label: "Mailkube",
+                      type: AnalysisFilterCommandType.SelectItem,
+                      id: "Mailkube",
+                    },
+                    {
                       label: "Gmail",
                       type: AnalysisFilterCommandType.SelectItem,
                       id: "Gmail",
