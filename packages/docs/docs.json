@@ -99,7 +99,8 @@
                   "integrations/channels/sms",
                   "integrations/channels/twilio",
                   "integrations/channels/webhooks",
-                  "integrations/channels/mailchimp"
+                  "integrations/channels/mailchimp",
+                  "integrations/channels/mailkube"
                 ]
               },
               "integrations/sdks",
