@@ -3,10 +3,11 @@ import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 
 import { submitBatch } from "../test/testEvents";
 import { segmentIdentifyEvent } from "./segmentIO";
-import { EventType, Workspace } from "./types";
+import { EventType, InternalEventType, Workspace } from "./types";
 import {
   findIdentifyTraits,
   findManyEventsWithCount,
+  findUserByMessageId,
   findUserEvents,
   insertUserEvents,
 } from "./userEvents";
@@ -136,6 +137,64 @@ describe("userEvents", () => {
       });
 
       expect(events).toHaveLength(0);
+    });
+  });
+
+  describe("findUserByMessageId", () => {
+    let knownMessageId: string;
+    let anonymousMessageId: string;
+
+    beforeEach(async () => {
+      knownMessageId = randomUUID();
+      anonymousMessageId = randomUUID();
+
+      await submitBatch({
+        workspaceId: workspace.id,
+        now: Date.now(),
+        data: [
+          {
+            type: EventType.Track,
+            event: InternalEventType.MessageSent,
+            messageId: knownMessageId,
+            userId: "user-1",
+            offsetMs: 0,
+          },
+          {
+            type: EventType.Track,
+            event: InternalEventType.MessageSent,
+            messageId: anonymousMessageId,
+            anonymousId: "anonymous-1",
+            offsetMs: 0,
+          },
+        ],
+      });
+    });
+
+    it("returns the user id of a known user's event", async () => {
+      await expect(
+        findUserByMessageId({
+          workspaceId: workspace.id,
+          messageId: knownMessageId,
+        }),
+      ).resolves.toEqual({ userId: "user-1" });
+    });
+
+    it("returns the anonymous id of an anonymous user's event", async () => {
+      await expect(
+        findUserByMessageId({
+          workspaceId: workspace.id,
+          messageId: anonymousMessageId,
+        }),
+      ).resolves.toEqual({ anonymousId: "anonymous-1" });
+    });
+
+    it("returns null for an unknown message id", async () => {
+      await expect(
+        findUserByMessageId({
+          workspaceId: workspace.id,
+          messageId: randomUUID(),
+        }),
+      ).resolves.toBeNull();
     });
   });
 

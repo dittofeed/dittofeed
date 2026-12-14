@@ -9,12 +9,26 @@ import {
   type SendEmailParams,
   ServerError,
   type Tag,
+  verify,
+  type WebhookEvent,
 } from "@mailkube/mailkube-node";
+import { SourceType } from "isomorphic-lib/src/constants";
 import { err, ok, Result } from "neverthrow";
+import * as R from "remeda";
+import { v5 as uuidv5 } from "uuid";
 
+import { submitBatch } from "../apps/batch";
 import config from "../config";
 import { MESSAGE_METADATA_FIELDS } from "../constants";
 import logger from "../logger";
+import {
+  BatchAppData,
+  BatchTrackData,
+  EmailProviderType,
+  EventType,
+  InternalEventType,
+} from "../types";
+import { findUserByMessageId } from "../userEvents";
 
 export type MailkubeRequiredData = Omit<SendEmailParams, "signal">;
 
@@ -142,4 +156,149 @@ export async function sendMail({
     }
     throw e;
   }
+}
+
+export interface MailkubeWebhookHeaders {
+  "x-webhook-id": string;
+  "x-webhook-ts": string;
+  "x-webhook-sig": string;
+}
+
+export async function verifyMailkubeEvent({
+  rawBody,
+  headers,
+  webhookKey,
+}: {
+  rawBody: string;
+  headers: MailkubeWebhookHeaders;
+  webhookKey: string;
+}): Promise<Result<WebhookEvent, Error>> {
+  try {
+    return ok(await verify(rawBody, { ...headers }, webhookKey));
+  } catch (e) {
+    return err(e instanceof Error ? e : new Error(String(e)));
+  }
+}
+
+export async function mailkubeEventToDF({
+  workspaceId,
+  event,
+}: {
+  workspaceId: string;
+  event: WebhookEvent;
+}): Promise<Result<BatchTrackData, Error>> {
+  let eventName: InternalEventType;
+  let timestamp: string;
+  // Delivery outcomes are per recipient; null for opens and clicks.
+  let recipients: string[] | null;
+
+  switch (event.type) {
+    case "email.delivered":
+      eventName = InternalEventType.EmailDelivered;
+      timestamp = event.data.delivery.timestamp;
+      recipients = [event.data.delivery.recipient];
+      break;
+    case "email.bounced":
+      eventName = InternalEventType.EmailBounced;
+      timestamp = event.data.bounce.timestamp;
+      recipients = [event.data.bounce.recipient];
+      break;
+    case "email.complained":
+      eventName = InternalEventType.EmailMarkedSpam;
+      timestamp = event.data.complaint.timestamp;
+      recipients = [event.data.complaint.recipient];
+      break;
+    case "email.suppressed":
+      eventName = InternalEventType.EmailDropped;
+      timestamp = event.data.suppression.timestamp;
+      recipients = event.data.suppression.recipients;
+      break;
+    case "email.opened":
+      eventName = InternalEventType.EmailOpened;
+      timestamp = event.data.open.timestamp;
+      recipients = null;
+      break;
+    case "email.clicked":
+      eventName = InternalEventType.EmailClicked;
+      timestamp = event.data.click.timestamp;
+      recipients = null;
+      break;
+    default:
+      return err(
+        new Error(
+          `Unhandled Mailkube event type: ${
+            event.type === "unknown" ? event.eventType : event.type
+          }`,
+        ),
+      );
+  }
+
+  const { data } = event;
+  const email = data.to[0];
+  // An outcome for a cc or bcc address is not the user's.
+  if (
+    recipients &&
+    !recipients.some((r) => r.toLowerCase() === email?.toLowerCase())
+  ) {
+    return err(new Error("Mailkube event is not for the primary recipient."));
+  }
+
+  const tags = fromMailkubeTags(data.tags);
+  const { messageId } = tags;
+  if (!messageId) {
+    return err(new Error("Missing messageId tag on Mailkube event."));
+  }
+  const user = await findUserByMessageId({ messageId, workspaceId });
+  if (!user) {
+    return err(new Error("No user found for Mailkube event's message."));
+  }
+
+  const properties: Record<string, string> = R.pick(
+    tags,
+    MESSAGE_METADATA_FIELDS,
+  );
+  if (email) {
+    properties.email = email;
+  }
+  return ok({
+    ...user,
+    type: EventType.Track,
+    event: eventName,
+    messageId: uuidv5(`${event.type}:${data.emailId}`, workspaceId),
+    timestamp: new Date(timestamp).toISOString(),
+    properties,
+  });
+}
+
+export async function submitMailkubeEvents({
+  workspaceId,
+  events,
+}: {
+  workspaceId: string;
+  events: WebhookEvent[];
+}) {
+  const results = await Promise.all(
+    events.map((event) => mailkubeEventToDF({ workspaceId, event })),
+  );
+  const data: BatchAppData = {
+    context: {
+      source: SourceType.Webhook,
+      provider: EmailProviderType.Mailkube,
+    },
+    batch: results.flatMap((result) =>
+      result
+        .mapErr((error) => {
+          logger().info(
+            { err: error, workspaceId },
+            "Skipped Mailkube webhook event.",
+          );
+          return error;
+        })
+        .unwrapOr([]),
+    ),
+  };
+  await submitBatch({
+    workspaceId,
+    data,
+  });
 }

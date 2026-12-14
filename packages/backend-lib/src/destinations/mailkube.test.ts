@@ -1,19 +1,28 @@
 import {
   ConflictError,
   ConnectionError,
+  parseEvent,
   RateLimitError,
   ServerError,
+  sign,
+  type Tag,
 } from "@mailkube/mailkube-node";
 import { randomUUID } from "crypto";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { Result } from "neverthrow";
 
+import { submitBatch } from "../../test/testEvents";
+import { EventType, InternalEventType, Workspace } from "../types";
+import { findManyEventsWithCount } from "../userEvents";
+import { createWorkspace } from "../workspaces";
 import {
   fromMailkubeTags,
   MailkubeRequiredData,
   sendMail,
+  submitMailkubeEvents,
   toMailkubeIdempotencyKey,
   toMailkubeTags,
+  verifyMailkubeEvent,
 } from "./mailkube";
 
 function jsonResponse(
@@ -311,6 +320,272 @@ describe("mailkube", () => {
       ["longer than 256 characters", "m".repeat(257)],
     ])("drops a message id %s", (_label, messageId) => {
       expect(toMailkubeIdempotencyKey(messageId)).toBeUndefined();
+    });
+  });
+
+  describe("verifyMailkubeEvent", () => {
+    const webhookKey = "a".repeat(64);
+    const rawBody = JSON.stringify({
+      type: "domain.status",
+      created_at: "2026-06-30T12:00:00.123456+00:00",
+      data: {
+        domain: "example.com",
+        status: "ACTIVE",
+        onboarding_state: "COMPLETED",
+        previous: { status: "PENDING", onboarding_state: "DNS" },
+      },
+    });
+
+    async function headersFor(
+      body: string,
+      secret: string,
+      timestamp = new Date().toISOString(),
+    ) {
+      const id = randomUUID();
+      return {
+        "x-webhook-id": id,
+        "x-webhook-ts": timestamp,
+        "x-webhook-sig": await sign(id, timestamp, body, secret),
+      };
+    }
+
+    it("returns the event of a signed body", async () => {
+      const result = await verifyMailkubeEvent({
+        rawBody,
+        headers: await headersFor(rawBody, webhookKey),
+        webhookKey,
+      });
+
+      expect(unwrap(result).type).toBe("domain.status");
+    });
+
+    it.each([
+      ["a wrong secret", () => headersFor(rawBody, "b".repeat(64)), rawBody],
+      [
+        "a changed body",
+        () => headersFor(rawBody, webhookKey),
+        rawBody.replace("ACTIVE", "FAILED"),
+      ],
+      [
+        "a stale timestamp",
+        () =>
+          headersFor(
+            rawBody,
+            webhookKey,
+            new Date(Date.now() - 600_000).toISOString(),
+          ),
+        rawBody,
+      ],
+    ])("refuses %s", async (_label, headers, body) => {
+      const result = await verifyMailkubeEvent({
+        rawBody: body,
+        headers: await headers(),
+        webhookKey,
+      });
+
+      expect(result.isErr()).toBe(true);
+    });
+  });
+
+  describe("submitMailkubeEvents", () => {
+    let workspace: Workspace;
+    let messageId: string;
+    let journeyId: string;
+    let templateId: string;
+    let emailId: string;
+    let tags: Tag[];
+
+    beforeEach(async () => {
+      workspace = await createWorkspace({
+        id: randomUUID(),
+        name: `workspace-${randomUUID()}`,
+        updatedAt: new Date(),
+        createdAt: new Date(),
+      }).then(unwrap);
+      messageId = randomUUID();
+      journeyId = randomUUID();
+      templateId = randomUUID();
+      emailId = randomUUID();
+      tags = toMailkubeTags({
+        workspaceId: workspace.id,
+        messageId,
+        journeyId,
+        templateId,
+        userId: "user@example.com",
+      });
+    });
+
+    function wireEvent(
+      type: string,
+      detail: Record<string, unknown>,
+      overrides: { to?: string[]; tags?: Tag[] } = {},
+    ) {
+      return {
+        type,
+        created_at: "2026-06-30T12:00:00.123456+00:00",
+        data: {
+          email_id: emailId,
+          from: "Support <support@example.com>",
+          to: overrides.to ?? ["user@example.com"],
+          subject: "Hello",
+          domain: "example.com",
+          tags: overrides.tags ?? tags,
+          ...detail,
+        },
+      };
+    }
+
+    const timestamp = "2026-06-30T12:00:01.000Z";
+    const delivery = { recipient: "user@example.com", timestamp };
+    const failure = { ...delivery, code: 550, reason: "5.1.1 user unknown" };
+
+    function receive(...payloads: unknown[]) {
+      return submitMailkubeEvents({
+        workspaceId: workspace.id,
+        events: payloads.map((p) => parseEvent(JSON.stringify(p))),
+      });
+    }
+
+    async function recorded() {
+      const { events } = await findManyEventsWithCount({
+        workspaceId: workspace.id,
+      });
+      const sent: string = InternalEventType.MessageSent;
+      return events.filter((e) => e.event !== sent);
+    }
+
+    describe("when the message was sent to a known user", () => {
+      beforeEach(async () => {
+        await submitBatch({
+          workspaceId: workspace.id,
+          now: Date.now(),
+          data: [
+            {
+              type: EventType.Track,
+              event: InternalEventType.MessageSent,
+              messageId,
+              userId: "user@example.com",
+              offsetMs: 0,
+            },
+          ],
+        });
+      });
+
+      it("records each mapped event for the user", async () => {
+        await receive(
+          wireEvent("email.delivered", { delivery }),
+          wireEvent("email.bounced", { bounce: failure }),
+          wireEvent("email.complained", {
+            complaint: {
+              recipient: "user@example.com",
+              timestamp,
+              feedback_type: "abuse",
+              provider: "example.net",
+            },
+          }),
+          wireEvent("email.suppressed", {
+            suppression: { recipients: ["USER@example.com"], timestamp },
+          }),
+          wireEvent("email.opened", { open: { timestamp } }),
+          wireEvent("email.clicked", {
+            click: { link: "https://example.com", timestamp },
+          }),
+        );
+
+        const events = await recorded();
+        expect(events.map((e) => e.event).sort()).toEqual(
+          [
+            InternalEventType.EmailDelivered,
+            InternalEventType.EmailBounced,
+            InternalEventType.EmailMarkedSpam,
+            InternalEventType.EmailDropped,
+            InternalEventType.EmailOpened,
+            InternalEventType.EmailClicked,
+          ].sort(),
+        );
+        for (const event of events) {
+          expect(event.user_id).toBe("user@example.com");
+          const properties: unknown = JSON.parse(event.properties);
+          expect(properties).toEqual({
+            email: "user@example.com",
+            workspaceId: workspace.id,
+            messageId,
+            journeyId,
+            templateId,
+          });
+        }
+      });
+
+      it.each([
+        [
+          "a delayed delivery",
+          () => wireEvent("email.delivery_delayed", { delay: failure }),
+        ],
+        ["a send handoff", () => wireEvent("email.sent", { sent: delivery })],
+        ["an unknown event", () => wireEvent("email.future", {})],
+        [
+          "an event without tags",
+          () => wireEvent("email.delivered", { delivery }, { tags: [] }),
+        ],
+        [
+          "an event for an unknown message",
+          () =>
+            wireEvent(
+              "email.delivered",
+              { delivery },
+              {
+                tags: toMailkubeTags({
+                  workspaceId: workspace.id,
+                  messageId: randomUUID(),
+                }),
+              },
+            ),
+        ],
+        [
+          "a bounce for a cc address",
+          () =>
+            wireEvent(
+              "email.bounced",
+              { bounce: { ...failure, recipient: "cc@example.com" } },
+              { to: ["user@example.com", "cc@example.com"] },
+            ),
+        ],
+        [
+          "a delivery without recipients",
+          () => wireEvent("email.delivered", { delivery }, { to: [] }),
+        ],
+      ])("records nothing for %s", async (_label, payload) => {
+        await receive(payload());
+
+        expect(await recorded()).toEqual([]);
+      });
+    });
+
+    describe("when the message was sent to an anonymous user", () => {
+      beforeEach(async () => {
+        await submitBatch({
+          workspaceId: workspace.id,
+          now: Date.now(),
+          data: [
+            {
+              type: EventType.Track,
+              event: InternalEventType.MessageSent,
+              messageId,
+              anonymousId: "anonymous-1",
+              offsetMs: 0,
+            },
+          ],
+        });
+      });
+
+      it("records the event for the anonymous id", async () => {
+        await receive(wireEvent("email.delivered", { delivery }));
+
+        const events = await recorded();
+        expect(events).toHaveLength(1);
+        expect(events[0]?.event).toBe(InternalEventType.EmailDelivered);
+        expect(events[0]?.anonymous_id).toBe("anonymous-1");
+      });
     });
   });
 });

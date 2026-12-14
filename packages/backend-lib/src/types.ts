@@ -681,6 +681,18 @@ export const MailChimpEvent = Type.Object({
 
 export type MailChimpEvent = Static<typeof MailChimpEvent>;
 
+// The routing fields only: the SDK decodes the verified event.
+export const MailkubeWebhookPayload = Type.Object({
+  type: Type.String(),
+  data: Type.Object({
+    tags: Type.Optional(
+      Type.Array(Type.Object({ name: Type.String(), value: Type.String() })),
+    ),
+  }),
+});
+
+export type MailkubeWebhookPayload = Static<typeof MailkubeWebhookPayload>;
+
 export type SendgridEvent = Static<typeof SendgridEvent>;
 
 export type ResendEvent = Static<typeof ResendEvent>;

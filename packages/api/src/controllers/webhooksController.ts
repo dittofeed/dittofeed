@@ -13,6 +13,11 @@ import {
   validSNSSignature,
 } from "backend-lib/src/destinations/amazonses";
 import { submitMailChimpEvents } from "backend-lib/src/destinations/mailchimp";
+import {
+  fromMailkubeTags,
+  submitMailkubeEvents,
+  verifyMailkubeEvent,
+} from "backend-lib/src/destinations/mailkube";
 import { submitPostmarkEvents } from "backend-lib/src/destinations/postmark";
 import { submitResendEvents } from "backend-lib/src/destinations/resend";
 import { handleSendgridEvents } from "backend-lib/src/destinations/sendgrid";
@@ -23,6 +28,7 @@ import {
   AmazonSNSEvent,
   AmazonSNSEventTypes,
   MailChimpEvent,
+  MailkubeWebhookPayload,
   PostMarkEvent,
   ResendEvent,
   SendgridEvent,
@@ -40,6 +46,7 @@ import {
 } from "isomorphic-lib/src/resultHandling/schemaValidation";
 import {
   MailChimpSecret,
+  MailkubeSecret,
   PostMarkSecret,
   ResendSecret,
   TwilioSecret,
@@ -49,6 +56,7 @@ import {
 import * as R from "remeda";
 import { Webhook } from "svix";
 import { validateRequest } from "twilio";
+import { validate as validateUuid } from "uuid";
 
 import { getWorkspaceId } from "../workspace";
 
@@ -524,6 +532,125 @@ export default async function webhookController(fastify: FastifyInstance) {
         events: parsedEvents,
       });
 
+      return reply.status(200).send();
+    },
+  );
+
+  fastify.withTypeProvider<TypeBoxTypeProvider>().get(
+    "/mailkube",
+    {
+      schema: {
+        description:
+          "Answers the challenge Mailkube sends before it saves a webhook endpoint.",
+        tags: ["Webhooks"],
+        querystring: Type.Object({
+          "hub.mode": Type.Literal("subscribe"),
+          "hub.challenge": Type.String(),
+        }),
+      },
+    },
+    (request, reply) =>
+      reply.status(200).type("text/plain").send(request.query["hub.challenge"]),
+  );
+
+  fastify.withTypeProvider<TypeBoxTypeProvider>().post(
+    "/mailkube",
+    {
+      schema: {
+        description: "Used to consume Mailkube webhook payloads.",
+        tags: ["Webhooks"],
+        headers: Type.Object({
+          "x-webhook-id": Type.String(),
+          "x-webhook-ts": Type.String(),
+          "x-webhook-sig": Type.String(),
+        }),
+        body: MailkubeWebhookPayload,
+      },
+    },
+    async (request, reply) => {
+      logger().debug({ body: request.body }, "Received Mailkube event.");
+
+      const { workspaceId } = fromMailkubeTags(request.body.data.tags);
+      if (!workspaceId || !validateUuid(workspaceId)) {
+        logger().info(
+          {
+            type: request.body.type,
+          },
+          "Missing workspaceId on Mailkube tags",
+        );
+        return reply.status(200).send();
+      }
+
+      const secret = await db().query.secret.findFirst({
+        where: and(
+          eq(schema.secret.workspaceId, workspaceId),
+          eq(schema.secret.name, SecretNames.Mailkube),
+        ),
+        with: {
+          workspace: true,
+        },
+      });
+
+      const webhookKey = schemaValidateWithErr(
+        secret?.configValue,
+        MailkubeSecret,
+      )
+        .map((val) => val.webhookKey)
+        .unwrapOr(null);
+
+      if (!webhookKey) {
+        logger().error(
+          {
+            workspaceId,
+          },
+          "Missing Mailkube webhook secret.",
+        );
+        return reply.status(400).send({
+          error: "Missing secret.",
+        });
+      }
+
+      if (!request.rawBody || typeof request.rawBody !== "string") {
+        logger().error({ workspaceId }, "Missing rawBody on Mailkube webhook.");
+        return reply.status(500).send();
+      }
+
+      const verified = await verifyMailkubeEvent({
+        rawBody: request.rawBody,
+        headers: {
+          "x-webhook-id": request.headers["x-webhook-id"],
+          "x-webhook-ts": request.headers["x-webhook-ts"],
+          "x-webhook-sig": request.headers["x-webhook-sig"],
+        },
+        webhookKey,
+      });
+
+      if (verified.isErr()) {
+        logger().error(
+          {
+            workspaceId,
+            err: verified.error,
+          },
+          "Invalid signature for Mailkube webhook.",
+        );
+        return reply.status(401).send({
+          message: "Invalid signature.",
+        });
+      }
+
+      if (
+        !secret?.workspace ||
+        !canWorkspaceReceiveEvents({ workspace: secret.workspace })
+      ) {
+        return reply.status(401).send({
+          message: "Workspace not eligible.",
+        });
+      }
+
+      await submitMailkubeEvents({
+        workspaceId,
+        events: [verified.value],
+      });
       return reply.status(200).send();
     },
   );
