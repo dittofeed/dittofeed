@@ -498,7 +498,8 @@ export default async function contentController(fastify: FastifyInstance) {
                   },
                 });
               }
-              case EmailProviderType.MailChimp: {
+              case EmailProviderType.MailChimp:
+              case EmailProviderType.Mailkube: {
                 const { message } = result.error.variant.provider;
                 const suggestions: string[] = [];
                 suggestions.push(message);

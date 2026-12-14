@@ -518,6 +518,142 @@ describe("messaging", () => {
         }
       });
     });
+
+    describe("when the workspace sends through Mailkube", () => {
+      let template: MessageTemplate;
+      let subscriptionGroup: SubscriptionGroup;
+      let fetchSpy: jest.SpyInstance<
+        ReturnType<typeof fetch>,
+        Parameters<typeof fetch>
+      >;
+      let messageTags: MessageTags;
+
+      beforeEach(async () => {
+        ({ template, subscriptionGroup } = await setupEmailTemplate(workspace));
+        await upsertEmailProvider({
+          workspaceId: workspace.id,
+          config: { type: EmailProviderType.Mailkube, apiKey: "mk_test" },
+          setDefault: true,
+        });
+        messageTags = {
+          workspaceId: workspace.id,
+          templateId: template.id,
+          journeyId: randomUUID(),
+          runId: "run-id-1",
+          messageId: randomUUID(),
+          userId: "user@example.com",
+        };
+        fetchSpy = jest.spyOn(global, "fetch");
+      });
+
+      afterEach(() => {
+        fetchSpy.mockRestore();
+      });
+
+      function send() {
+        return sendEmail({
+          workspaceId: workspace.id,
+          templateId: template.id,
+          messageTags,
+          userPropertyAssignments: {
+            id: "user@example.com",
+            email: "user@example.com",
+          },
+          userId: "user@example.com",
+          useDraft: false,
+          subscriptionGroupDetails: {
+            id: subscriptionGroup.id,
+            name: subscriptionGroup.name,
+            type: SubscriptionGroupType.OptOut,
+            action: null,
+          },
+        });
+      }
+
+      it("sends the rendered message with its tags and idempotency key", async () => {
+        const emailId = randomUUID();
+        fetchSpy.mockResolvedValue(
+          new Response(
+            JSON.stringify({ id: emailId, message_id: "<abc@example.com>" }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+
+        const result = unwrap(await send());
+
+        if (
+          result.type !== InternalEventType.MessageSent ||
+          result.variant.type !== ChannelType.Email
+        ) {
+          throw new Error("Message should be a sent email");
+        }
+        expect(result.variant.provider).toEqual({
+          type: EmailProviderType.Mailkube,
+          messageId: emailId,
+        });
+
+        const [url, init] = fetchSpy.mock.calls[0] ?? [];
+        expect(String(url)).toBe("https://api.mailkube.com/mta/v1/emails");
+        const headers = new Headers(init?.headers);
+        expect(headers.get("Authorization")).toBe("Bearer mk_test");
+        expect(headers.get("Idempotency-Key")).toBe(messageTags.messageId);
+        const body: unknown = JSON.parse(String(init?.body));
+        expect(body).toMatchObject({
+          from: "support@company.com",
+          to: "user@example.com",
+          subject: "Hello",
+          html: result.variant.body,
+          headers: result.variant.headers,
+        });
+        expect(result.variant.body).toMatch(/href="([^"]+)"/);
+        expect(result.variant.headers).toHaveProperty(
+          "List-Unsubscribe-Post",
+          "List-Unsubscribe=One-Click",
+        );
+        expect(body).toHaveProperty(
+          "tags",
+          expect.arrayContaining([
+            {
+              name: "workspaceId",
+              value: workspace.id.replace(/-/g, ""),
+            },
+            { name: "runId", value: "run-id-1" },
+            {
+              name: "messageId",
+              value: messageTags.messageId.replace(/-/g, ""),
+            },
+          ]),
+        );
+        expect(JSON.stringify(body)).not.toContain('"userId"');
+      });
+
+      it("records a refused message as a failure", async () => {
+        fetchSpy.mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              name: "body_content_rejected",
+              message: "The message body was rejected.",
+              statusCode: 422,
+            }),
+            { status: 422, headers: { "content-type": "application/json" } },
+          ),
+        );
+
+        const result = await send();
+
+        expect(result.isErr() && result.error).toEqual({
+          type: InternalEventType.MessageFailure,
+          variant: {
+            type: ChannelType.Email,
+            provider: {
+              type: EmailProviderType.Mailkube,
+              name: "body_content_rejected",
+              message: "The message body was rejected.",
+            },
+          },
+        });
+      });
+    });
   });
 
   describe("sendSms", () => {

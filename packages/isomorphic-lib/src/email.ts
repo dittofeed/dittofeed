@@ -61,6 +61,8 @@ export function emailProviderLabel(provider: EmailProviderTypeSchema): string {
       return "Mailchimp";
     case EmailProviderType.Gmail:
       return "Gmail";
+    case EmailProviderType.Mailkube:
+      return "Mailkube";
     default:
       assertUnreachable(provider);
   }

@@ -27,6 +27,7 @@ export enum SecretNames {
   Resend = "resend",
   Postmark = "postmark",
   MailChimp = "mailchimp",
+  Mailkube = "mailkube",
   Fcm = "fcm-key",
   Smtp = "smtp",
   Subscription = "subscription-key",
@@ -57,6 +58,7 @@ export const EMAIL_PROVIDER_TYPE_TO_SECRET_NAME: Record<
   [EmailProviderType.Resend]: SecretNames.Resend,
   [EmailProviderType.PostMark]: SecretNames.Postmark,
   [EmailProviderType.MailChimp]: SecretNames.MailChimp,
+  [EmailProviderType.Mailkube]: SecretNames.Mailkube,
   [EmailProviderType.Test]: SecretNames.EmailTestProvider,
 };
 

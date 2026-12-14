@@ -43,6 +43,12 @@ import {
   SesMailData,
 } from "./destinations/amazonses";
 import { sendMail as sendMailMailchimp } from "./destinations/mailchimp";
+import {
+  MailkubeRequiredData,
+  sendMail as sendMailMailkube,
+  toMailkubeIdempotencyKey,
+  toMailkubeTags,
+} from "./destinations/mailkube";
 import { sendMail as sendMailPostMark } from "./destinations/postmark";
 import {
   ResendRequiredData,
@@ -1750,6 +1756,76 @@ export async function sendEmail({
           attachments: attachmentsSent,
           provider: {
             type: EmailProviderType.MailChimp,
+          },
+        },
+      });
+    }
+
+    case EmailProviderType.Mailkube: {
+      const fromWithName = emailName ? `${emailName} <${from}>` : from;
+      const mailData: MailkubeRequiredData = {
+        from: fromWithName,
+        to,
+        subject,
+        html: body,
+        replyTo,
+        cc,
+        bcc,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+        attachments: attachments?.map(({ name, data, mimeType }) => ({
+          filename: name,
+          content: data,
+          contentType: mimeType,
+        })),
+        tags: toMailkubeTags(R.merge(messageTags, { workspaceId, templateId })),
+        idempotencyKey: toMailkubeIdempotencyKey(messageTags?.messageId),
+      };
+
+      if (!emailProvider.apiKey) {
+        return err({
+          type: InternalEventType.BadWorkspaceConfiguration,
+          variant: {
+            type: BadWorkspaceConfigurationType.MessageServiceProviderMisconfigured,
+            message: `missing apiKey in Mailkube secret config`,
+          },
+        });
+      }
+
+      const result = await sendMailMailkube({
+        apiKey: emailProvider.apiKey,
+        mailData,
+      });
+
+      if (result.isErr()) {
+        return err({
+          type: InternalEventType.MessageFailure,
+          variant: {
+            type: ChannelType.Email,
+            provider: {
+              type: EmailProviderType.Mailkube,
+              name: result.error.name,
+              message: result.error.message,
+            },
+          },
+        });
+      }
+      return ok({
+        type: InternalEventType.MessageSent,
+        variant: {
+          type: ChannelType.Email,
+          from,
+          name: emailName,
+          body,
+          to,
+          subject,
+          replyTo,
+          headers,
+          cc: unsplitCc,
+          bcc: unsplitBcc,
+          attachments: attachmentsSent,
+          provider: {
+            type: EmailProviderType.Mailkube,
+            messageId: result.value.id,
           },
         },
       });
