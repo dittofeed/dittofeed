@@ -172,14 +172,14 @@ export async function findManyInternalEvents({
   return results;
 }
 
-export async function findUserIdByMessageId({
+export async function findUserByMessageId({
   messageId,
   workspaceId,
 }: {
   messageId: string;
   workspaceId: string;
-}): Promise<string | null> {
-  const query = `SELECT user_id FROM user_events_v2 WHERE message_id = {messageId:String} AND workspace_id = {workspaceId:String} LIMIT 1`;
+}): Promise<{ userId: string } | { anonymousId: string } | null> {
+  const query = `SELECT user_id, anonymous_id FROM user_events_v2 WHERE message_id = {messageId:String} AND workspace_id = {workspaceId:String} LIMIT 1`;
 
   const resultSet = await chQuery({
     query,
@@ -190,8 +190,18 @@ export async function findUserIdByMessageId({
     },
   });
 
-  const results = await resultSet.json<{ user_id: string }>();
-  return results[0]?.user_id ?? null;
+  const results = await resultSet.json<{
+    user_id: string | null;
+    anonymous_id: string | null;
+  }>();
+  const row = results[0];
+  if (row?.user_id) {
+    return { userId: row.user_id };
+  }
+  if (row?.anonymous_id) {
+    return { anonymousId: row.anonymous_id };
+  }
+  return null;
 }
 
 export interface InternalEvent {

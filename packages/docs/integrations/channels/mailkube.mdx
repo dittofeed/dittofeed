@@ -1,0 +1,41 @@
+---
+title: Mailkube Integration
+---
+
+Dittofeed can integrate with Mailkube to send emails.
+
+## Integration Instructions
+
+Verify your sending domain in Mailkube, following [Mailkube's domain guide](https://docs.mailkube.com/docs/domains). Then open the API keys page [https://app.mailkube.com/domain/credentials#api](https://app.mailkube.com/domain/credentials#api) and create a key for that domain. Mailkube shows the key once.
+
+Use this API key in Dittofeed's settings page in the "API Key" field within the "Mailkube" section [/dashboard/settings#email-channel](https://app.dittofeed.com/dashboard/settings#email-channel).
+
+Finally, select Mailkube as your default email provider. A key sends only from its own domain, so your templates' "From" address must use it.
+
+### Limits
+
+- Mailkube caps the send rate of an organization by plan, from 4 to 10 messages a second. A broadcast sends each batch at once, so set both its Batch Size and its Rate Limit at or below your plan's rate (4 and 4 on the Free plan). See [Mailkube's plans and limits](https://docs.mailkube.com/docs/limits).
+- Mailkube scans each message body before sending. It refuses a message that carries too many links, or a link to a domain on a link-reputation blocklist, with `body_content_rejected` or `link_reputation_blocked`. Dittofeed records the refusal as a failed message. See [Mailkube's API errors](https://docs.mailkube.com/api-reference/errors).
+
+## Tracking
+
+In order to receive Mailkube tracking data, add a webhook endpoint for your sending domain in the Mailkube dashboard, following [Mailkube's webhook guide](https://docs.mailkube.com/docs/webhooks).
+
+Use the endpoint URL `https://app.dittofeed.com/api/public/webhooks/mailkube` or your own custom domain if you're self-hosting. Mailkube checks the URL with a one-time challenge before it saves the endpoint, and Dittofeed answers it, so the URL must be reachable from the internet over `https`.
+
+Select the following events.
+
+- `email.delivered`
+- `email.bounced`
+- `email.complained`
+- `email.suppressed`
+- `email.opened`
+- `email.clicked`
+
+Opens and clicks are reported only when open and click tracking are on in the domain's settings in Mailkube.
+
+Each event goes to one endpoint per domain in Mailkube, so these events can't also go to another endpoint on the same domain.
+
+Mailkube shows the endpoint's signing secret once. Paste it into Dittofeed's settings page in the "Webhook Signing Secret" field within the "Mailkube" section [/dashboard/settings#email-channel](https://app.dittofeed.com/dashboard/settings#email-channel).
+
+Dittofeed attaches its workspace, journey, broadcast, template and message ids to each send as Mailkube tags, and matches each event to its message through them. Mailkube tags must not carry personal data, so user ids stay out of the tags and Dittofeed finds the user from the message.

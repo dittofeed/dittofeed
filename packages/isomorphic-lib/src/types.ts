@@ -143,6 +143,7 @@ export const EmailProviderType = {
   Test: "Test",
   MailChimp: "MailChimp",
   Gmail: "Gmail",
+  Mailkube: "Mailkube",
 } as const;
 
 export const EmailProviderTypeSchema = Type.KeyOf(
@@ -159,6 +160,7 @@ export const WorkspaceWideEmailProviderType = {
   Smtp: EmailProviderType.Smtp,
   Test: EmailProviderType.Test,
   MailChimp: EmailProviderType.MailChimp,
+  Mailkube: EmailProviderType.Mailkube,
 } as const;
 
 // Providers that are configured at the workspace level, not the member level.
@@ -4093,8 +4095,16 @@ export const EmailMailChimpSuccess = Type.Object({
 
 export type EmailMailChimpSuccess = Static<typeof EmailMailChimpSuccess>;
 
+export const EmailMailkubeSuccess = Type.Object({
+  type: Type.Literal(EmailProviderType.Mailkube),
+  messageId: Type.Optional(Type.String()),
+});
+
+export type EmailMailkubeSuccess = Static<typeof EmailMailkubeSuccess>;
+
 export const EmailServiceProviderSuccess = Type.Union([
   EmailMailChimpSuccess,
+  EmailMailkubeSuccess,
   EmailSendgridSuccess,
   EmailAmazonSesSuccess,
   EmailPostMarkSuccess,
@@ -4405,9 +4415,18 @@ export const MessageMailChimpFailure = Type.Object({
 
 export type MessageMailChimpFailure = Static<typeof MessageMailChimpFailure>;
 
+export const MessageMailkubeFailure = Type.Object({
+  type: Type.Literal(EmailProviderType.Mailkube),
+  message: Type.String(),
+  name: Type.String(),
+});
+
+export type MessageMailkubeFailure = Static<typeof MessageMailkubeFailure>;
+
 export const EmailServiceProviderFailure = Type.Union([
   MessageSendgridServiceFailure,
   MessageMailChimpFailure,
+  MessageMailkubeFailure,
   MessageAmazonSesServiceFailure,
   MessageResendFailure,
   MessagePostMarkFailure,
@@ -4837,6 +4856,14 @@ export const MailChimpSecret = Type.Object({
 
 export type MailChimpSecret = Static<typeof MailChimpSecret>;
 
+export const MailkubeSecret = Type.Object({
+  type: Type.Literal(EmailProviderType.Mailkube),
+  apiKey: Type.Optional(Type.String()),
+  webhookKey: Type.Optional(Type.String()),
+});
+
+export type MailkubeSecret = Static<typeof MailkubeSecret>;
+
 export const SmtpSecret = Type.Object({
   type: Type.Literal(EmailProviderType.Smtp),
   host: Type.Optional(Type.String()),
@@ -4862,6 +4889,7 @@ export type WebhookProviderSecret = Static<typeof WebhookSecret>;
 
 export const EmailProviderSecret = Type.Union([
   MailChimpSecret,
+  MailkubeSecret,
   SendgridSecret,
   PostMarkSecret,
   AmazonSesSecret,
