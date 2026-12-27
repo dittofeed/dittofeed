@@ -76,6 +76,82 @@ export function secretsMatch(expected: string, actual: string): boolean {
   return timingSafeEqual(sha256(expected), sha256(actual));
 }
 
+/**
+ * How long a write key lookup is reused. A deleted key, or a workspace that
+ * stops receiving events, takes up to this long to be refused on other API
+ * instances. The instance that deletes a key refuses it at once.
+ */
+export const WRITE_KEY_CACHE_TTL_MS = 30_000;
+const WRITE_KEY_CACHE_MAX_ENTRIES = 10_000;
+
+interface CachedWriteKey {
+  workspaceId: string;
+  // Only the hash of the secret is kept in memory.
+  valueHash: Uint8Array;
+  canReceiveEvents: boolean;
+  expiresAt: number;
+}
+
+const writeKeyCache = new Map<string, CachedWriteKey>();
+const writeKeyLoads = new Map<string, Promise<CachedWriteKey | null>>();
+
+/** Drops a write key from this instance's cache, for example after it is deleted. */
+export function invalidateWriteKeyCache(secretKeyId: string): void {
+  writeKeyCache.delete(secretKeyId);
+}
+
+/**
+ * Reads a write key and its workspace, from the cache when it is fresh.
+ * Callers that miss at the same time share one database query. Unknown ids
+ * are not cached, so random ids cannot fill the cache.
+ */
+async function loadWriteKey(
+  secretKeyId: string,
+): Promise<CachedWriteKey | null> {
+  const cached = writeKeyCache.get(secretKeyId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached;
+  }
+  const inFlight = writeKeyLoads.get(secretKeyId);
+  if (inFlight) {
+    return inFlight;
+  }
+  const load = (async () => {
+    const writeKeySecret = await db().query.secret.findFirst({
+      where: eq(dbSecret.id, secretKeyId),
+      with: {
+        workspace: true,
+      },
+    });
+    if (!writeKeySecret?.value) {
+      writeKeyCache.delete(secretKeyId);
+      return null;
+    }
+    const entry: CachedWriteKey = {
+      workspaceId: writeKeySecret.workspaceId,
+      valueHash: sha256(writeKeySecret.value),
+      canReceiveEvents: canWorkspaceReceiveEvents({
+        workspace: writeKeySecret.workspace,
+      }),
+      expiresAt: Date.now() + WRITE_KEY_CACHE_TTL_MS,
+    };
+    writeKeyCache.delete(secretKeyId);
+    if (writeKeyCache.size >= WRITE_KEY_CACHE_MAX_ENTRIES) {
+      // Map keeps insertion order, so the first key is the oldest.
+      const oldest = writeKeyCache.keys().next().value;
+      if (oldest !== undefined) {
+        writeKeyCache.delete(oldest);
+      }
+    }
+    writeKeyCache.set(secretKeyId, entry);
+    return entry;
+  })().finally(() => {
+    writeKeyLoads.delete(secretKeyId);
+  });
+  writeKeyLoads.set(secretKeyId, load);
+  return load;
+}
+
 export type ValidateWriteKeyError =
   | "InvalidWriteKey"
   | "WorkspaceInactive"
@@ -110,25 +186,19 @@ export async function validateWriteKey({
     return err("InvalidWriteKey");
   }
 
-  const writeKeySecret = await db().query.secret.findFirst({
-    where: eq(dbSecret.id, secretKeyId),
-    with: {
-      workspace: true,
-    },
-  });
-
-  if (!writeKeySecret?.value) {
+  const cachedKey = await loadWriteKey(secretKeyId);
+  if (!cachedKey) {
     return err("InvalidWriteKey");
   }
   // Check the secret before the workspace, so a wrong secret tells the caller
   // nothing about the key id or the state of its workspace.
-  if (!secretsMatch(writeKeySecret.value, secretKeyValue ?? "")) {
+  if (!timingSafeEqual(cachedKey.valueHash, sha256(secretKeyValue ?? ""))) {
     return err("InvalidWriteKey");
   }
-  if (!canWorkspaceReceiveEvents({ workspace: writeKeySecret.workspace })) {
+  if (!cachedKey.canReceiveEvents) {
     return err("WorkspaceIneligible");
   }
-  return ok(writeKeySecret.workspaceId);
+  return ok(cachedKey.workspaceId);
 }
 
 export async function getOrCreateWriteKey({

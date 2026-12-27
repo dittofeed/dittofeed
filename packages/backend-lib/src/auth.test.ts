@@ -4,7 +4,12 @@ import { writeKeyToHeader } from "isomorphic-lib/src/auth";
 import { toBase64 } from "isomorphic-lib/src/encode";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 
-import { getOrCreateWriteKey, secretsMatch, validateWriteKey } from "./auth";
+import {
+  getOrCreateWriteKey,
+  invalidateWriteKeyCache,
+  secretsMatch,
+  validateWriteKey,
+} from "./auth";
 import { db } from "./db";
 import { secret as dbSecret, workspace as dbWorkspace } from "./db/schema";
 import { Workspace } from "./types";
@@ -122,5 +127,60 @@ describe("secretsMatch", () => {
   it("does not match secrets of different lengths", () => {
     expect(secretsMatch("abc", "abcd")).toBe(false);
     expect(secretsMatch("abc", "")).toBe(false);
+  });
+});
+
+describe("write key cache", () => {
+  let workspace: Workspace;
+  let header: string;
+  let secretId: string;
+  beforeEach(async () => {
+    workspace = unwrap(
+      await createWorkspace({
+        id: randomUUID(),
+        name: randomUUID(),
+        updatedAt: new Date(),
+      }),
+    );
+    const writeKey = await getOrCreateWriteKey({
+      workspaceId: workspace.id,
+      writeKeyName: "test",
+    });
+    header = writeKeyToHeader(writeKey);
+    secretId = writeKey.secretId;
+  });
+
+  it("reads the database once for repeated calls", async () => {
+    const findFirst = jest.spyOn(db().query.secret, "findFirst");
+    for (let i = 0; i < 5; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      expect((await validateWriteKey({ writeKey: header })).isOk()).toBe(true);
+    }
+    expect(findFirst).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares one query between calls that miss at the same time", async () => {
+    const findFirst = jest.spyOn(db().query.secret, "findFirst");
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => validateWriteKey({ writeKey: header })),
+    );
+    expect(results.every((r) => r.isOk())).toBe(true);
+    expect(findFirst).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a deleted key once its cache entry is invalidated", async () => {
+    expect((await validateWriteKey({ writeKey: header })).isOk()).toBe(true);
+    await db().delete(dbSecret).where(eq(dbSecret.id, secretId));
+    invalidateWriteKeyCache(secretId);
+    const result = await validateWriteKey({ writeKey: header });
+    expect(result._unsafeUnwrapErr()).toBe("InvalidWriteKey");
+  });
+
+  it("still refuses a wrong secret when the key is cached", async () => {
+    expect((await validateWriteKey({ writeKey: header })).isOk()).toBe(true);
+    const result = await validateWriteKey({
+      writeKey: `Basic ${toBase64(`${secretId}:wrong`)}`,
+    });
+    expect(result._unsafeUnwrapErr()).toBe("InvalidWriteKey");
   });
 });
