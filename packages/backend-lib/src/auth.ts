@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID, timingSafeEqual } from "crypto";
 import { and, eq } from "drizzle-orm";
 import { createDecoder } from "fast-jwt";
 import { schemaValidate } from "isomorphic-lib/src/resultHandling/schemaValidation";
@@ -61,58 +61,109 @@ export async function canWorkspaceReceiveEventsById({
   return canWorkspaceReceiveEvents({ workspace });
 }
 
+function hashSecret(value: string): Uint8Array {
+  return new Uint8Array(createHash("sha256").update(value, "utf8").digest());
+}
+
+export const WRITE_KEY_CACHE_TTL_MS = 30_000;
+const WRITE_KEY_CACHE_MAX_ENTRIES = 10_000;
+
+interface CachedWriteKey {
+  workspaceId: string;
+  valueHash: Uint8Array;
+  canReceiveEvents: boolean;
+  expiresAt: number;
+}
+
+const writeKeyCache = new Map<string, CachedWriteKey>();
+const writeKeyLoads = new Map<string, Promise<CachedWriteKey | null>>();
+
+export function invalidateWriteKeyCache(secretKeyId: string): void {
+  writeKeyCache.delete(secretKeyId);
+}
+
+async function loadWriteKey(
+  secretKeyId: string,
+): Promise<CachedWriteKey | null> {
+  const cached = writeKeyCache.get(secretKeyId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached;
+  }
+  const inFlight = writeKeyLoads.get(secretKeyId);
+  if (inFlight) {
+    return inFlight;
+  }
+  const load = (async () => {
+    const writeKeySecret = await db().query.secret.findFirst({
+      where: eq(dbSecret.id, secretKeyId),
+      with: {
+        workspace: true,
+      },
+    });
+    if (!writeKeySecret?.value) {
+      writeKeyCache.delete(secretKeyId);
+      return null;
+    }
+    const entry: CachedWriteKey = {
+      workspaceId: writeKeySecret.workspaceId,
+      valueHash: hashSecret(writeKeySecret.value),
+      canReceiveEvents: canWorkspaceReceiveEvents({
+        workspace: writeKeySecret.workspace,
+      }),
+      expiresAt: Date.now() + WRITE_KEY_CACHE_TTL_MS,
+    };
+    writeKeyCache.delete(secretKeyId);
+    if (writeKeyCache.size >= WRITE_KEY_CACHE_MAX_ENTRIES) {
+      const oldest = writeKeyCache.keys().next().value;
+      if (oldest !== undefined) {
+        writeKeyCache.delete(oldest);
+      }
+    }
+    writeKeyCache.set(secretKeyId, entry);
+    return entry;
+  })().finally(() => {
+    writeKeyLoads.delete(secretKeyId);
+  });
+  writeKeyLoads.set(secretKeyId, load);
+  return load;
+}
+
 export type ValidateWriteKeyError =
   | "InvalidWriteKey"
   | "WorkspaceInactive"
   | "WorkspaceIneligible";
 
-/**
- *
- * @param writeKey Authorization header of the form "basic <encodedWriteKey>".
- * The write key is encoded in base64, taking the form base64(secretKeyId:secretKeyValue).
- * @returns if the writeKey is valid, returns the workspace id, otherwise returns null
- */
 export async function validateWriteKey({
   writeKey,
 }: {
   writeKey: string;
 }): Promise<Result<string, ValidateWriteKeyError>> {
-  // Extract the encodedWriteKey from the header
   const encodedWriteKey = writeKey.split(" ")[1];
   if (!encodedWriteKey) {
     return err("InvalidWriteKey");
   }
 
-  // Decode the writeKey
   const decodedWriteKey = Buffer.from(encodedWriteKey, "base64").toString(
     "utf-8",
   );
 
-  // Split the writeKey into secretKeyId and secretKeyValue
   const [secretKeyId, secretKeyValue] = decodedWriteKey.split(":");
 
   if (!secretKeyId || !validate(secretKeyId)) {
     return err("InvalidWriteKey");
   }
 
-  const writeKeySecret = await db().query.secret.findFirst({
-    where: eq(dbSecret.id, secretKeyId),
-    with: {
-      workspace: true,
-    },
-  });
-
-  if (!writeKeySecret) {
+  const cachedKey = await loadWriteKey(secretKeyId);
+  if (!cachedKey) {
     return err("InvalidWriteKey");
   }
-  if (!canWorkspaceReceiveEvents({ workspace: writeKeySecret.workspace })) {
+  if (!timingSafeEqual(cachedKey.valueHash, hashSecret(secretKeyValue ?? ""))) {
+    return err("InvalidWriteKey");
+  }
+  if (!cachedKey.canReceiveEvents) {
     return err("WorkspaceIneligible");
   }
-
-  // Compare the secretKeyValue with the value from the database
-  return writeKeySecret.value === secretKeyValue
-    ? ok(writeKeySecret.workspaceId)
-    : err("InvalidWriteKey");
+  return ok(cachedKey.workspaceId);
 }
 
 export async function getOrCreateWriteKey({

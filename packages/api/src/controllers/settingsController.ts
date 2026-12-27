@@ -1,7 +1,11 @@
 /* eslint-disable arrow-body-style */
 import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
-import { getOrCreateWriteKey, getWriteKeys } from "backend-lib/src/auth";
+import {
+  getOrCreateWriteKey,
+  getWriteKeys,
+  invalidateWriteKeyCache,
+} from "backend-lib/src/auth";
 import { db, upsert } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
 import { upsertEmailProvider } from "backend-lib/src/messaging/email";
@@ -327,6 +331,9 @@ export default async function settingsController(fastify: FastifyInstance) {
         .returning();
       if (!result.length) {
         return reply.status(404).send();
+      }
+      for (const deleted of result) {
+        invalidateWriteKeyCache(deleted.id);
       }
       return reply.status(204).send();
     },
