@@ -729,19 +729,28 @@ export function triggerEventEntryJourneysFactory({
   journeyCache: NodeCache;
   startKeyedJourneyImpl: typeof startKeyedUserJourney;
 }) {
-  return async function builtTriggerEventEntryJourneys({
-    workspaceId,
-    event: triggerEvent,
-    userId,
-  }: TriggerEventEntryJourneysOptions): Promise<void> {
-    let journeyDetails: EventTriggerJourneyDetails[] | undefined =
-      journeyCache.get(workspaceId);
+  // Loads in progress, by workspace. When the cache entry expires, every
+  // event that arrives before the reload finishes waits on the same query,
+  // instead of each one sending its own.
+  const loads = new Map<string, Promise<EventTriggerJourneyDetails[]>>();
 
-    if (!journeyDetails) {
+  async function loadJourneyDetails(
+    workspaceId: string,
+  ): Promise<EventTriggerJourneyDetails[]> {
+    const cached: EventTriggerJourneyDetails[] | undefined =
+      journeyCache.get(workspaceId);
+    if (cached) {
+      return cached;
+    }
+    const inFlight = loads.get(workspaceId);
+    if (inFlight) {
+      return inFlight;
+    }
+    const load = (async () => {
       const allJourneys = await db().query.journey.findMany({
         where: eq(dbJourney.workspaceId, workspaceId),
       });
-      journeyDetails = allJourneys.flatMap((j) => {
+      const details = allJourneys.flatMap((j) => {
         const result = toJourneyResource(j);
         if (result.isErr()) {
           logger().error(
@@ -767,8 +776,21 @@ export function triggerEventEntryJourneysFactory({
           journeyName: journey.name,
         };
       });
-      journeyCache.set(workspaceId, journeyDetails);
-    }
+      journeyCache.set(workspaceId, details);
+      return details;
+    })().finally(() => {
+      loads.delete(workspaceId);
+    });
+    loads.set(workspaceId, load);
+    return load;
+  }
+
+  return async function builtTriggerEventEntryJourneys({
+    workspaceId,
+    event: triggerEvent,
+    userId,
+  }: TriggerEventEntryJourneysOptions): Promise<void> {
+    const journeyDetails = await loadJourneyDetails(workspaceId);
 
     const starts: Promise<unknown>[] = journeyDetails.flatMap(
       ({ journeyId, journeyName, event: journeyEvent, definition }) => {
