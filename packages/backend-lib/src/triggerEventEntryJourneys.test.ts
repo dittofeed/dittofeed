@@ -53,10 +53,12 @@ describe("triggerEventEntryJourneysFactory", () => {
 
     expect(findMany).toHaveBeenCalledTimes(1);
     expect(startKeyedJourneyImpl).toHaveBeenCalledTimes(50);
-    expect(startKeyedJourneyImpl.mock.calls[0]?.[0]).toMatchObject({
-      journeyId,
-      workspaceId,
-    });
+    expect(startKeyedJourneyImpl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        journeyId,
+        workspaceId,
+      }),
+    );
   });
 
   it("reads again after a failed load", async () => {

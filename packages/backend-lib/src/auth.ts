@@ -61,32 +61,15 @@ export async function canWorkspaceReceiveEventsById({
   return canWorkspaceReceiveEvents({ workspace });
 }
 
-function sha256(value: string): Uint8Array {
+function hashSecret(value: string): Uint8Array {
   return new Uint8Array(createHash("sha256").update(value, "utf8").digest());
 }
 
-/**
- * Compares two secrets in constant time.
- *
- * `===` stops at the first byte that differs, so its timing tells an attacker
- * how much of a guess is right. Both values are hashed first, so the compare
- * also does not reveal the secret's length.
- */
-export function secretsMatch(expected: string, actual: string): boolean {
-  return timingSafeEqual(sha256(expected), sha256(actual));
-}
-
-/**
- * How long a write key lookup is reused. A deleted key, or a workspace that
- * stops receiving events, takes up to this long to be refused on other API
- * instances. The instance that deletes a key refuses it at once.
- */
 export const WRITE_KEY_CACHE_TTL_MS = 30_000;
 const WRITE_KEY_CACHE_MAX_ENTRIES = 10_000;
 
 interface CachedWriteKey {
   workspaceId: string;
-  // Only the hash of the secret is kept in memory.
   valueHash: Uint8Array;
   canReceiveEvents: boolean;
   expiresAt: number;
@@ -95,16 +78,10 @@ interface CachedWriteKey {
 const writeKeyCache = new Map<string, CachedWriteKey>();
 const writeKeyLoads = new Map<string, Promise<CachedWriteKey | null>>();
 
-/** Drops a write key from this instance's cache, for example after it is deleted. */
 export function invalidateWriteKeyCache(secretKeyId: string): void {
   writeKeyCache.delete(secretKeyId);
 }
 
-/**
- * Reads a write key and its workspace, from the cache when it is fresh.
- * Callers that miss at the same time share one database query. Unknown ids
- * are not cached, so random ids cannot fill the cache.
- */
 async function loadWriteKey(
   secretKeyId: string,
 ): Promise<CachedWriteKey | null> {
@@ -129,7 +106,7 @@ async function loadWriteKey(
     }
     const entry: CachedWriteKey = {
       workspaceId: writeKeySecret.workspaceId,
-      valueHash: sha256(writeKeySecret.value),
+      valueHash: hashSecret(writeKeySecret.value),
       canReceiveEvents: canWorkspaceReceiveEvents({
         workspace: writeKeySecret.workspace,
       }),
@@ -137,7 +114,6 @@ async function loadWriteKey(
     };
     writeKeyCache.delete(secretKeyId);
     if (writeKeyCache.size >= WRITE_KEY_CACHE_MAX_ENTRIES) {
-      // Map keeps insertion order, so the first key is the oldest.
       const oldest = writeKeyCache.keys().next().value;
       if (oldest !== undefined) {
         writeKeyCache.delete(oldest);
@@ -157,29 +133,20 @@ export type ValidateWriteKeyError =
   | "WorkspaceInactive"
   | "WorkspaceIneligible";
 
-/**
- *
- * @param writeKey Authorization header of the form "basic <encodedWriteKey>".
- * The write key is encoded in base64, taking the form base64(secretKeyId:secretKeyValue).
- * @returns if the writeKey is valid, returns the workspace id, otherwise returns null
- */
 export async function validateWriteKey({
   writeKey,
 }: {
   writeKey: string;
 }): Promise<Result<string, ValidateWriteKeyError>> {
-  // Extract the encodedWriteKey from the header
   const encodedWriteKey = writeKey.split(" ")[1];
   if (!encodedWriteKey) {
     return err("InvalidWriteKey");
   }
 
-  // Decode the writeKey
   const decodedWriteKey = Buffer.from(encodedWriteKey, "base64").toString(
     "utf-8",
   );
 
-  // Split the writeKey into secretKeyId and secretKeyValue
   const [secretKeyId, secretKeyValue] = decodedWriteKey.split(":");
 
   if (!secretKeyId || !validate(secretKeyId)) {
@@ -190,9 +157,7 @@ export async function validateWriteKey({
   if (!cachedKey) {
     return err("InvalidWriteKey");
   }
-  // Check the secret before the workspace, so a wrong secret tells the caller
-  // nothing about the key id or the state of its workspace.
-  if (!timingSafeEqual(cachedKey.valueHash, sha256(secretKeyValue ?? ""))) {
+  if (!timingSafeEqual(cachedKey.valueHash, hashSecret(secretKeyValue ?? ""))) {
     return err("InvalidWriteKey");
   }
   if (!cachedKey.canReceiveEvents) {

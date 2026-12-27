@@ -332,7 +332,6 @@ export default async function settingsController(fastify: FastifyInstance) {
       if (!result.length) {
         return reply.status(404).send();
       }
-      // Refuse the deleted key on this instance at once, not after the cache TTL.
       for (const deleted of result) {
         invalidateWriteKeyCache(deleted.id);
       }

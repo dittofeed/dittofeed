@@ -729,9 +729,6 @@ export function triggerEventEntryJourneysFactory({
   journeyCache: NodeCache;
   startKeyedJourneyImpl: typeof startKeyedUserJourney;
 }) {
-  // Loads in progress, by workspace. When the cache entry expires, every
-  // event that arrives before the reload finishes waits on the same query,
-  // instead of each one sending its own.
   const loads = new Map<string, Promise<EventTriggerJourneyDetails[]>>();
 
   async function loadJourneyDetails(

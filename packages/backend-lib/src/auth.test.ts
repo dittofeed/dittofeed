@@ -7,7 +7,6 @@ import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import {
   getOrCreateWriteKey,
   invalidateWriteKeyCache,
-  secretsMatch,
   validateWriteKey,
 } from "./auth";
 import { db } from "./db";
@@ -117,19 +116,6 @@ describe("validateWriteKey", () => {
   });
 });
 
-describe("secretsMatch", () => {
-  it("matches equal secrets", () => {
-    expect(secretsMatch("abc", "abc")).toBe(true);
-  });
-  it("does not match different secrets of the same length", () => {
-    expect(secretsMatch("abc", "abd")).toBe(false);
-  });
-  it("does not match secrets of different lengths", () => {
-    expect(secretsMatch("abc", "abcd")).toBe(false);
-    expect(secretsMatch("abc", "")).toBe(false);
-  });
-});
-
 describe("write key cache", () => {
   let workspace: Workspace;
   let header: string;
@@ -173,7 +159,7 @@ describe("write key cache", () => {
     await db().delete(dbSecret).where(eq(dbSecret.id, secretId));
     invalidateWriteKeyCache(secretId);
     const result = await validateWriteKey({ writeKey: header });
-    expect(result._unsafeUnwrapErr()).toBe("InvalidWriteKey");
+    expect(result.isErr() && result.error).toBe("InvalidWriteKey");
   });
 
   it("still refuses a wrong secret when the key is cached", async () => {
@@ -181,6 +167,6 @@ describe("write key cache", () => {
     const result = await validateWriteKey({
       writeKey: `Basic ${toBase64(`${secretId}:wrong`)}`,
     });
-    expect(result._unsafeUnwrapErr()).toBe("InvalidWriteKey");
+    expect(result.isErr() && result.error).toBe("InvalidWriteKey");
   });
 });
