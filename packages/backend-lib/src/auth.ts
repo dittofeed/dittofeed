@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID, timingSafeEqual } from "crypto";
 import { and, eq } from "drizzle-orm";
 import { createDecoder } from "fast-jwt";
 import { schemaValidate } from "isomorphic-lib/src/resultHandling/schemaValidation";
@@ -61,6 +61,21 @@ export async function canWorkspaceReceiveEventsById({
   return canWorkspaceReceiveEvents({ workspace });
 }
 
+function sha256(value: string): Uint8Array {
+  return new Uint8Array(createHash("sha256").update(value, "utf8").digest());
+}
+
+/**
+ * Compares two secrets in constant time.
+ *
+ * `===` stops at the first byte that differs, so its timing tells an attacker
+ * how much of a guess is right. Both values are hashed first, so the compare
+ * also does not reveal the secret's length.
+ */
+export function secretsMatch(expected: string, actual: string): boolean {
+  return timingSafeEqual(sha256(expected), sha256(actual));
+}
+
 export type ValidateWriteKeyError =
   | "InvalidWriteKey"
   | "WorkspaceInactive"
@@ -102,17 +117,18 @@ export async function validateWriteKey({
     },
   });
 
-  if (!writeKeySecret) {
+  if (!writeKeySecret?.value) {
+    return err("InvalidWriteKey");
+  }
+  // Check the secret before the workspace, so a wrong secret tells the caller
+  // nothing about the key id or the state of its workspace.
+  if (!secretsMatch(writeKeySecret.value, secretKeyValue ?? "")) {
     return err("InvalidWriteKey");
   }
   if (!canWorkspaceReceiveEvents({ workspace: writeKeySecret.workspace })) {
     return err("WorkspaceIneligible");
   }
-
-  // Compare the secretKeyValue with the value from the database
-  return writeKeySecret.value === secretKeyValue
-    ? ok(writeKeySecret.workspaceId)
-    : err("InvalidWriteKey");
+  return ok(writeKeySecret.workspaceId);
 }
 
 export async function getOrCreateWriteKey({

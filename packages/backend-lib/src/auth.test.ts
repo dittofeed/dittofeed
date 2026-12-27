@@ -4,9 +4,9 @@ import { writeKeyToHeader } from "isomorphic-lib/src/auth";
 import { toBase64 } from "isomorphic-lib/src/encode";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 
-import { getOrCreateWriteKey, validateWriteKey } from "./auth";
+import { getOrCreateWriteKey, secretsMatch, validateWriteKey } from "./auth";
 import { db } from "./db";
-import { secret as dbSecret } from "./db/schema";
+import { secret as dbSecret, workspace as dbWorkspace } from "./db/schema";
 import { Workspace } from "./types";
 import { createWorkspace } from "./workspaces";
 
@@ -83,5 +83,44 @@ describe("validateWriteKey", () => {
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
       expect(result!._unsafeUnwrapErr()).toBe("InvalidWriteKey");
     });
+  });
+
+  describe("when the workspace is paused and the secret is wrong", () => {
+    beforeEach(async () => {
+      await getOrCreateWriteKey({
+        workspaceId: workspace.id,
+        writeKeyName: "test",
+      });
+      await db()
+        .update(dbWorkspace)
+        .set({ status: "Paused" })
+        .where(eq(dbWorkspace.id, workspace.id));
+      const secret = await db().query.secret.findFirst({
+        where: and(
+          eq(dbSecret.workspaceId, workspace.id),
+          eq(dbSecret.name, "test"),
+        ),
+      });
+      result = await validateWriteKey({
+        writeKey: `Basic ${toBase64(`${secret?.id ?? ""}:wrong`)}`,
+      });
+    });
+    it("should return InvalidWriteKey, not WorkspaceIneligible", () => {
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+      expect(result!._unsafeUnwrapErr()).toBe("InvalidWriteKey");
+    });
+  });
+});
+
+describe("secretsMatch", () => {
+  it("matches equal secrets", () => {
+    expect(secretsMatch("abc", "abc")).toBe(true);
+  });
+  it("does not match different secrets of the same length", () => {
+    expect(secretsMatch("abc", "abd")).toBe(false);
+  });
+  it("does not match secrets of different lengths", () => {
+    expect(secretsMatch("abc", "abcd")).toBe(false);
+    expect(secretsMatch("abc", "")).toBe(false);
   });
 });
